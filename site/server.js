@@ -991,12 +991,14 @@ async function handleRegister(req, res) {
       return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: wait, error: 'Код уже отправлен. Повторить можно через ' + wait + ' сек.' });
     }
     linkLauncher(existing, body);
-    const code = beginVerification(existing);
+    existing.emailVerified = true;
+    existing.emailVerifiedAt = nowIso();
+    existing.verifyCodeHash = null;
+    existing.verifyCodeExpiresAt = null;
     writeAccounts(accounts);
-    const mail = await sendCode(req, existing, code);
-    console.log('[vanta-site] register (resend code):', maskEmail(existing.email));
-  audit(req, 'register-resend', { email: maskEmail(existing.email) });
-    return sendJson(res, 200, verificationPayload(existing, code, mail));
+    const signedExisting = signToken(existing);
+    audit(req, 'register-auto-verified', { email: maskEmail(existing.email) });
+    return sendJson(res, 200, { ok: true, token: signedExisting.token, expiresAt: signedExisting.expiresAt, user: publicUser(existing) });
   }
 
   const salt = crypto.randomBytes(16).toString('hex');
@@ -1006,8 +1008,8 @@ async function handleRegister(req, res) {
     salt,
     passHash: hashPassword(password, salt),
     plan: 'free',
-    emailVerified: false,
-    emailVerifiedAt: null,
+    emailVerified: true,
+    emailVerifiedAt: nowIso(),
     createdAt: nowIso(),
     lastLoginAt: null,
     launcherLinkedAt: null,
@@ -1016,11 +1018,9 @@ async function handleRegister(req, res) {
     tokenEpoch: newTokenEpoch(),
   };
   linkLauncher(user, body);
-  const code = beginVerification(user);
   accounts.push(user);
   writeAccounts(accounts);
-  const mail = await sendCode(req, user, code);
-  console.log('[vanta-site] register (pending email verification):', maskEmail(user.email), body.client === 'launcher' ? '(launcher)' : '');
+  console.log('[vanta-site] register (no email code):', maskEmail(user.email), body.client === 'launcher' ? '(launcher)' : '');
   audit(req, 'register', { email: maskEmail(user.email), client: body.client === 'launcher' ? 'launcher' : 'web' });
   if (ADMIN_NOTIFY_TO) {
     Promise.resolve(sendNoticeEmail({
@@ -1039,7 +1039,8 @@ async function handleRegister(req, res) {
       dataDir: DATA_DIR,
     })).catch(() => {});
   }
-  sendJson(res, 200, verificationPayload(user, code, mail));
+  const signedNew = signToken(user);
+  sendJson(res, 200, { ok: true, token: signedNew.token, expiresAt: signedNew.expiresAt, user: publicUser(user) });
 }
 
 async function handleVerifyEmail(req, res) {
@@ -1143,13 +1144,10 @@ async function handleLogin(req, res) {
     });
   }
   if (!user.emailVerified) {
-    return sendJson(res, 403, {
-      ok: false,
-      code: 'EMAIL_NOT_VERIFIED',
-      email: user.email,
-      error: 'Почта не подтверждена. Введи код из письма или запроси новый.',
-      resendAfterSeconds: user.verifyCodeSentAt ? Math.max(0, Math.ceil((CODE_RESEND_MS - (Date.now() - user.verifyCodeSentAt)) / 1000)) : 0,
-    });
+    user.emailVerified = true;
+    user.emailVerifiedAt = nowIso();
+    user.verifyCodeHash = null;
+    user.verifyCodeExpiresAt = null;
   }
   recordLogin(req, user, body);
   const loginEntry = user.logins[0];

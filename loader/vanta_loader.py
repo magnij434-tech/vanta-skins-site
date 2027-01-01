@@ -31,7 +31,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-DEFAULT_SITE = os.environ.get("VANTA_SITE_URL", "https://vanta-profile-wayoo-s-team.viktor.space")
+DEFAULT_SITE = os.environ.get("VANTA_SITE_URL", "https://vanta-skins.onrender.com").rstrip("/")
 APP_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "Vanta"
 GAME_DIR = APP_DIR / "game"
 MODS_DIR = GAME_DIR / "mods"
@@ -531,13 +531,9 @@ def run_gui():
     pass_entry.configure(show="•")
     pass_entry.grid(row=2, column=1, sticky="ew", pady=3, padx=(10, 0))
 
-    tk.Label(form, text="Код с почты", bg=bg, fg=muted, font=("Segoe UI", 9)).grid(row=3, column=0, sticky="w", pady=3)
-    code_entry = make_entry(form, "")
-    code_entry.grid(row=3, column=1, sticky="ew", pady=3, padx=(10, 0))
-
-    tk.Label(form, text="Ключ подписки", bg=bg, fg=muted, font=("Segoe UI", 9)).grid(row=4, column=0, sticky="w", pady=3)
+    tk.Label(form, text="Ключ подписки", bg=bg, fg=muted, font=("Segoe UI", 9)).grid(row=3, column=0, sticky="w", pady=3)
     key_entry = make_entry(form, "")
-    key_entry.grid(row=4, column=1, sticky="ew", pady=3, padx=(10, 0))
+    key_entry.grid(row=3, column=1, sticky="ew", pady=3, padx=(10, 0))
 
     form.columnconfigure(1, weight=1)
 
@@ -578,16 +574,7 @@ def run_gui():
         site = site_entry.get().strip()
         email = email_entry.get().strip()
         password = pass_entry.get()
-        code = code_entry.get().strip()
         def task():
-            if code:
-                status, payload = verify_email(site, email, code)
-                if status == 200 and payload.get("token"):
-                    state["token"] = payload["token"]
-                    state["user"] = payload.get("user") or {}
-                    log("Почта подтверждена, вход выполнен.")
-                    return
-                log("Код не подошёл: %s" % (payload.get("error") or status))
             status, payload = login(site, email, password)
             if status == 200 and payload.get("token"):
                 state["token"] = payload["token"]
@@ -598,8 +585,7 @@ def run_gui():
                     "Подписка Vanta Skins активна" if sub else "Нет активной подписки — оформи на сайте",
                     "#5ce08c" if sub else "#ffb454"))
             elif payload.get("code") == "EMAIL_NOT_VERIFIED":
-                log("Почта не подтверждена. Запроси код и введи его.")
-                root.after(0, lambda: set_status("Нужно подтвердить почту кодом из письма", "#ffb454"))
+                log("Почта не подтверждена — войди ещё раз, сервер подтвердит её сам.")
             else:
                 log("Вход не удался: %s" % (payload.get("error") or status))
         run_bg(task)
@@ -610,10 +596,16 @@ def run_gui():
         password = pass_entry.get()
         def task():
             status, payload = register(site, email, password)
-            if status == 200:
-                log("Регистрация: %s" % (payload.get("message") or "код отправлен на почту"))
-                if payload.get("devCode"):
-                    log("DEV-код: %s" % payload["devCode"])
+            if status == 200 and payload.get("token"):
+                state["token"] = payload["token"]
+                state["user"] = payload.get("user") or {}
+                sub = is_subscribed(state["user"])
+                log("Аккаунт создан, вход выполнен: %s" % email)
+                root.after(0, lambda: set_status(
+                    "Подписка Vanta Skins активна" if sub else "Аккаунт создан — оформи подписку на сайте",
+                    "#5ce08c" if sub else "#ffb454"))
+            elif status == 200:
+                log("Регистрация: %s" % (payload.get("message") or "готово"))
             else:
                 log("Регистрация не удалась: %s" % (payload.get("error") or status))
         run_bg(task)
@@ -667,7 +659,6 @@ def run_gui():
 
     add_button("Войти", do_login, primary=True)
     add_button("Регистрация", do_register)
-    add_button("Код", do_resend)
     add_button("Активировать ключ", do_redeem)
     add_button("ИНЖЕКТ", do_inject, primary=True)
 
