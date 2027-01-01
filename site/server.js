@@ -2497,20 +2497,8 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
     return;
   }
   if (pathname === '/idle' || pathname === '/idle/' || pathname === '/idle.html' || pathname === '/python') {
-    try {
-      const data = fs.readFileSync(path.join(PUBLIC_DIR, 'idle.html'));
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Content-Length': data.length,
-        'Cache-Control': 'no-cache',
-        'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'no-referrer',
-      });
-      res.end(method === 'HEAD' ? undefined : data);
-    } catch (err) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('public/idle.html not found');
-    }
+    res.writeHead(302, { Location: '/#idle', 'Cache-Control': 'no-cache' });
+    res.end();
     return;
   }
   if (pathname === '/profile' || pathname === '/profile/' || pathname === '/profile.html' || pathname === '/account') {
