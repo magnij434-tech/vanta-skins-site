@@ -68,8 +68,14 @@ async function pull() {
     let n = 0;
     for (const it of Array.isArray(list) ? list : []) {
       if (!it || it.type !== 'file' || !NAMES.includes(it.name)) continue;
-      if (!it.content) continue;
-      const buf = Buffer.from(it.content, 'base64');
+      let b64 = it.content;
+      if (!b64 && it.sha) {
+        // Список файлов приходит без содержимого — берём его отдельно через blobs API.
+        const rb = await gh('/repos/' + REPO + '/git/blobs/' + it.sha);
+        if (rb.ok) { const jb = await rb.json(); b64 = jb.content; }
+      }
+      if (!b64) continue;
+      const buf = Buffer.from(b64, 'base64');
       if (!buf.length) continue;
       fs.writeFileSync(path.join(DIR, it.name), buf);
       shas.set(it.name, it.sha);
