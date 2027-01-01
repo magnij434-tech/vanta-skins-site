@@ -323,7 +323,8 @@
     q('accBody').innerHTML = rows.map((a) => {
       const e = encodeURIComponent(a.email);
       return '<tr>' +
-        '<td>' + esc(a.email) + (a.emailVerified ? '' : ' <span class="tag warn">не подтверждена</span>') + '</td>' +
+        '<td>' + esc(a.email) + (a.emailVerified ? '' : ' <span class="tag warn">не подтверждена</span>') +
+          (a.banned ? ' <span class="tag bad" title="' + esc(a.banReason || '') + '">забанен</span>' : '') + '</td>' +
         '<td>' + subTag(a.subscription) + '</td>' +
         '<td>' + esc(fmt(a.createdAt)) + '</td>' +
         '<td>' + esc(fmt(a.lastLoginAt)) + (a.launcherLinkedAt ? '<div class="mut" style="font-size:11px">лаунчер: ' + esc(fmt(a.launcherLinkedAt)) + '</div>' : '') + '</td>' +
@@ -331,9 +332,13 @@
         '<td><div class="acts">' +
           '<button class="small" data-sub="30" data-email="' + e + '">+30 дн</button>' +
           '<button class="small" data-sub="7" data-email="' + e + '">+7 дн</button>' +
+          '<button class="small" data-subdays="1" data-email="' + e + '">Своё число дней</button>' +
           '<button class="small" data-life="1" data-email="' + e + '">Навсегда</button>' +
           '<button class="small" data-unsub="1" data-email="' + e + '">Снять</button>' +
           '<button class="small" data-sessions="1" data-email="' + e + '">Сессии</button>' +
+          (a.banned
+            ? '<button class="small" data-unban="1" data-email="' + e + '">Разбанить</button>'
+            : '<button class="small danger" data-ban="1" data-email="' + e + '">Забанить</button>') +
           '<button class="small danger" data-del="1" data-email="' + e + '">Удалить</button>' +
         '</div></td>' +
       '</tr>';
@@ -349,6 +354,21 @@
       if (btn.dataset.del) {
         if (!confirm('Удалить аккаунт ' + email + '? Это необратимо.')) return;
         const out = await api('/api/admin/account', { method: 'POST', body: { email, action: 'delete' } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.ban) {
+        const reason = prompt('Причина бана для ' + email + ':', 'нарушение правил');
+        if (reason === null) return;
+        const out = await api('/api/admin/account', { method: 'POST', body: { email, action: 'ban', reason } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.unban) {
+        const out = await api('/api/admin/account', { method: 'POST', body: { email, action: 'unban' } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.subdays) {
+        const raw = prompt('На сколько дней продлить ' + email + '?', '30');
+        if (raw === null) return;
+        const days = Number(raw);
+        if (!days || days < 1) { setMsg('accMsg', 'Нужно число дней больше нуля.', false); return; }
+        const out = await api('/api/admin/subscribe', { method: 'POST', body: { email, days } });
         setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
       } else if (btn.dataset.sessions) {
         const out = await api('/api/admin/account', { method: 'POST', body: { email, action: 'revoke-sessions' } });

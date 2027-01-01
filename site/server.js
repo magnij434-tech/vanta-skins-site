@@ -315,6 +315,7 @@ function verifyToken(token, accounts) {
   if (!data || typeof data.sub !== 'string' || typeof data.exp !== 'number' || data.exp < Date.now()) return null;
   const user = accounts.find((u) => u.id === data.sub) || null;
   if (!user || !user.emailVerified) return null;
+  if (user.banned) return null;
   // Отзыв сессий: выход и смена пароля меняют tokenEpoch, старые токены перестают работать.
   if ((data.ver || '') !== (user.tokenEpoch || '')) return null;
   return user;
@@ -680,6 +681,9 @@ function publicUser(u) {
     launcherLinkedAt: u.launcherLinkedAt || null,
     launcherDevice: u.launcherDevice || null,
     lastLoginAt: u.lastLoginAt || null,
+    banned: !!u.banned,
+    bannedAt: (u.banned && u.banned.at) || null,
+    banReason: (u.banned && u.banned.reason) || null,
     telegram: publicTelegram(u),
     lastLoginIp: u.lastLoginIp || null,
     loginCount: Number(u.loginCount) || 0,
@@ -1095,6 +1099,14 @@ async function handleLogin(req, res) {
     return sendJson(res, 401, { ok: false, error: 'Неверный email или пароль.' });
   }
   loginOk(failKey);
+  if (user.banned) {
+    audit(req, 'login-banned', { email: maskEmail(email) });
+    return sendJson(res, 403, {
+      ok: false,
+      code: 'ACCOUNT_BANNED',
+      error: 'Аккаунт заблокирован' + (user.banned && user.banned.reason ? ': ' + user.banned.reason : '.'),
+    });
+  }
   if (!user.emailVerified) {
     return sendJson(res, 403, {
       ok: false,
@@ -1670,6 +1682,7 @@ function handleAdminOverview(req, res) {
       accounts: accounts.length,
       verified: accounts.filter((u) => u.emailVerified).length,
       subscribers: accounts.filter((u) => entitlementOf(u).active).length,
+      banned: accounts.filter((u) => u.banned).length,
       keys: keys.length,
       keysUnused: keys.filter((k) => !k.revoked && usedCount(k) < (Number(k.maxUses) || 1)).length,
       scripts: scripts.length,
@@ -1686,6 +1699,9 @@ function handleAdminOverview(req, res) {
           launcherLinkedAt: pu.launcherLinkedAt,
           launcherDevice: pu.launcherDevice,
           subscription: pu.subscription,
+          banned: pu.banned,
+          banReason: pu.banReason,
+          bannedAt: pu.bannedAt,
           scripts: scripts.filter((s) => s.userId === u.id).length,
         };
       })
@@ -1737,7 +1753,8 @@ async function handleAdminSubscribe(req, res) {
 }
 
 async function handleAdminAccount(req, res) {
-  if (!requireAdmin(req, res)) return;
+  const session = requireAdmin(req, res);
+  if (!session) return;
   let body;
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const accounts = readAccounts();
@@ -1745,6 +1762,21 @@ async function handleAdminAccount(req, res) {
   const idx = accounts.findIndex((u) => u.email === email);
   if (idx < 0) return sendJson(res, 404, { ok: false, error: 'Аккаунт не найден.' });
   const user = accounts[idx];
+  if (body.action === 'ban') {
+    const reason = clean(body.reason, 200) || 'нарушение правил';
+    user.banned = { at: nowIso(), by: session.email || 'master', reason };
+    user.tokenEpoch = newTokenEpoch();
+    writeAccounts(accounts);
+    console.log('[vanta-site] admin banned account:', maskEmail(email));
+    audit(req, 'admin-account-ban', { email: maskEmail(email), reason });
+    return sendJson(res, 200, { ok: true, message: 'Аккаунт забанен: ' + email + ' (' + reason + '). Сессии сброшены.' });
+  }
+  if (body.action === 'unban') {
+    user.banned = null;
+    writeAccounts(accounts);
+    audit(req, 'admin-account-unban', { email: maskEmail(email) });
+    return sendJson(res, 200, { ok: true, message: 'Аккаунт разбанен: ' + email });
+  }
   if (body.action === 'revoke-sessions') {
     user.tokenEpoch = newTokenEpoch();
     writeAccounts(accounts);
