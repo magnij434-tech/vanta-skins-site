@@ -233,7 +233,7 @@ async function sendVerificationEmail(options) {
   const { to, code, publicUrl, dataDir } = options;
   const isChange = options.purpose === 'change-email';
   const cfg = smtpConfig();
-  const link = String(publicUrl || 'https://vanta-profile-wayoo-s-team.viktor.space').replace(/\/+$/, '') +
+  const link = String(publicUrl || 'https://vanta-skins.onrender.com').replace(/\/+$/, '') +
     '/?email=' + encodeURIComponent(to) + '&code=' + encodeURIComponent(code);
   const subject = isChange ? 'Vanta Skins — подтверждение новой почты' : 'Vanta Skins — подтверждение почты';
   const text = [
