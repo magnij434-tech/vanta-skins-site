@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanta Skins — Профиль</title>
+<style>
+  :root{
+    --bg:#0b0a12; --card:#14121f; --card2:#191727; --line:rgba(255,255,255,.08);
+    --text:#e9e7f5; --mut:#9a97b3; --acc:#7c4dff; --acc2:#a685ff; --ok:#39d98a; --war:#ffb020; --err:#ff5b6e;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:radial-gradient(1200px 600px at 20% -10%, rgba(124,77,255,.18), transparent 60%),var(--bg);
+    color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; line-height:1.45; min-height:100vh}
+  a{color:var(--acc2); text-decoration:none}
+  a:hover{text-decoration:underline}
+  header{position:sticky; top:0; z-index:10; backdrop-filter:blur(10px); background:rgba(11,10,18,.8); border-bottom:1px solid var(--line)}
+  .hwrap{max-width:1100px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; gap:16px}
+  .logo{display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px}
+  .logo .v{width:30px; height:30px; border-radius:9px; background:linear-gradient(135deg,#7c4dff,#b388ff); display:grid; place-items:center; font-weight:800}
+  .hwrap .sp{flex:1}
+  .hlink{color:var(--text); font-size:14px; opacity:.9}
+  .wrap{max-width:1100px; margin:0 auto; padding:24px 20px 80px}
+  h1{font-size:28px; margin:8px 0 18px}
+  h2{font-size:16px; margin:0 0 12px}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px 20px; margin-bottom:16px}
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:16px}
+  @media (max-width:800px){ .grid2{grid-template-columns:1fr} }
+  .mut{color:var(--mut); font-size:13px}
+  .row{display:flex; gap:10px; flex-wrap:wrap; align-items:center}
+  .kv{display:grid; grid-template-columns:150px 1fr; gap:6px 12px; font-size:14px}
+  .kv .k{color:var(--mut)}
+  .btn{border:1px solid var(--line); background:var(--card2); color:var(--text); border-radius:10px; padding:9px 14px; font-size:14px; cursor:pointer}
+  .btn:hover{border-color:rgba(255,255,255,.2)}
+  .btn.primary{background:linear-gradient(135deg,#7c4dff,#9061ff); border-color:transparent; font-weight:600}
+  .btn.primary:hover{filter:brightness(1.08)}
+  .btn.ghost{background:transparent}
+  .btn.danger{background:rgba(255,91,110,.12); border-color:rgba(255,91,110,.35); color:#ffb3bc}
+  .btn.sm{padding:5px 10px; font-size:12.5px; border-radius:8px}
+  input,select,textarea{width:100%; background:#0f0e19; border:1px solid var(--line); color:var(--text); border-radius:10px; padding:10px 12px; font-size:14px; font-family:inherit}
+  input:focus,textarea:focus{outline:none; border-color:var(--acc)}
+  label{display:block; font-size:12.5px; color:var(--mut); margin:10px 0 4px}
+  .pill{display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; border:1px solid var(--line)}
+  .pill.ok{color:#8ff0c0; background:rgba(57,217,138,.12); border-color:rgba(57,217,138,.3)}
+  .pill.no{color:#ffb3bc; background:rgba(255,91,110,.10); border-color:rgba(255,91,110,.3)}
+  .msg{min-height:18px; font-size:13px; margin-top:8px}
+  .msg.err{color:var(--err)} .msg.ok{color:var(--ok)}
+  table{width:100%; border-collapse:collapse; font-size:13px}
+  th,td{text-align:left; padding:8px 8px; border-bottom:1px solid var(--line); vertical-align:top}
+  th{color:var(--mut); font-weight:500}
+  .mono{font-family:ui-monospace,Consolas,monospace; font-size:12.5px}
+  .keys-out{display:none; margin-top:12px}
+  .keys-out textarea{height:96px; resize:vertical; font-family:ui-monospace,Consolas,monospace}
+  .hidden{display:none !important}
+  .tabs{display:flex; gap:6px; margin-bottom:14px}
+  .tab{padding:8px 14px; border-radius:10px; cursor:pointer; border:1px solid var(--line); background:transparent; color:var(--text); font-size:14px}
+  .tab.on{background:rgba(124,77,255,.18); border-color:rgba(124,77,255,.5)}
+  .banner{border:1px solid var(--line); border-radius:14px; padding:12px 16px; background:var(--card2); font-size:14px; margin-bottom:16px}
+  .banner.ok{border-color:rgba(57,217,138,.35)}
+  .banner.no{border-color:rgba(255,176,32,.35)}
+  code{background:rgba(255,255,255,.06); padding:2px 6px; border-radius:6px; font-size:12.5px}
+</style>
+</head>
+<body>
+<header>
+  <div class="hwrap">
+    <a class="logo" href="/"><span class="v">V</span> Vanta Skins</a>
+    <span class="sp"></span>
+    <a class="hlink" href="/">На сайт</a>
+    <a class="hlink" id="adminLink" href="/admin">Админ-панель</a>
+  </div>
+</header>
+
+<div class="wrap">
+  <h1>Профиль</h1>
+
+  <!-- Вход / регистрация (если нет сессии) -->
+  <div class="card hidden" id="authCard">
+    <div class="tabs">
+      <button class="tab on" id="tabLogin">Вход</button>
+      <button class="tab" id="tabReg">Регистрация</button>
+    </div>
+    <label>Почта</label>
+    <input id="authEmail" type="email" autocomplete="email" placeholder="you@mail.ru">
+    <label>Пароль</label>
+    <input id="authPass" type="password" autocomplete="current-password" placeholder="минимум 6 символов">
+    <div id="regOnly" class="hidden">
+      <label>Код из письма (придёт после регистрации)</label>
+      <input id="authCode" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">
+      <div class="row" style="margin-top:8px">
+        <button class="btn ghost sm" id="btnResend">Отправить код заново</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn primary" id="btnAuth">Войти</button>
+    </div>
+    <div class="msg" id="authMsg"></div>
+  </div>
+
+  <div id="profileView" class="hidden">
+    <div class="banner" id="subBanner"></div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Аккаунт</h2>
+        <div class="kv" id="accKv"></div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn ghost sm" id="btnLogout">Выйти из аккаунта</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Подписка и ключ активации</h2>
+        <div class="kv" id="subKv"></div>
+        <div id="redeemBox" style="margin-top:10px">
+          <label>Ключ активации</label>
+          <div class="row">
+            <input id="redeemKey" placeholder="VANTA-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="flex:1; min-width:200px">
+            <button class="btn primary" id="btnRedeem">Активировать</button>
+          </div>
+          <div class="msg" id="redeemMsg"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Где вы входили</h2>
+      <table>
+        <thead><tr><th>Когда</th><th>Откуда</th><th>IP</th><th>Устройство</th></tr></thead>
+        <tbody id="loginsBody"></tbody>
+      </table>
+      <div class="mut" id="loginsEmpty" style="margin-top:8px">Пока нет записей о входах.</div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Telegram-бот</h2>
+        <p class="mut" id="tgState" style="margin:0 0 10px">Проверяю…</p>
+        <div class="row">
+          <button class="btn ghost sm hidden" id="btnTgLink">Привязать Telegram</button>
+          <button class="btn ghost sm hidden" id="btnTgUnlink">Отвязать</button>
+        </div>
+        <div class="msg" id="tgMsg" style="word-break:break-word"></div>
+      </div>
+
+      <div class="card">
+        <h2>Смена пароля</h2>
+        <label>Текущий пароль</label>
+        <input id="pwCur" type="password" autocomplete="current-password">
+        <label>Новый пароль</label>
+        <input id="pwNew" type="password" autocomplete="new-password" placeholder="минимум 6 символов">
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="btnPw">Сменить пароль</button>
+        </div>
+        <div class="msg" id="pwMsg"></div>
+      </div>
+    </div>
+
+    <!-- Админ-раздел -->
+    <div class="card" id="adminCard">
+      <h2>Админ: выдача ключей</h2>
+
+      <div id="adminLoginBox">
+        <p class="mut">Войди как администратор (почта админа + пароль сайта, либо только пароль админки) — и сможешь выдавать ключи.</p>
+        <div class="grid2">
+          <div>
+            <label>Почта админа (необязательно)</label>
+            <input id="admEmail" type="email" autocomplete="username" placeholder="magnij434@gmail.com">
+          </div>
+          <div>
+            <label>Пароль</label>
+            <input id="admPass" type="password" autocomplete="current-password">
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="btnAdmLogin">Войти в админку</button>
+        </div>
+        <div class="msg" id="admMsg"></div>
+      </div>
+
+      <div id="adminPanel" class="hidden">
+        <div class="row" style="justify-content:space-between; margin-bottom:6px">
+          <span class="mut" id="admWho"></span>
+          <button class="btn ghost sm" id="btnAdmRefresh">Обновить</button>
+        </div>
+        <div class="row" id="admStats" style="margin:8px 0 16px"></div>
+
+        <div class="grid2">
+          <div>
+            <label>Количество ключей</label>
+            <input id="keyCount" type="number" min="1" max="100" value="1">
+          </div>
+          <div>
+            <label>Дней подписки (если не «навсегда»)</label>
+            <input id="keyDays" type="number" min="1" max="3650" value="30">
+          </div>
+          <div>
+            <label>Активаций на ключ</label>
+            <input id="keyUses" type="number" min="1" max="1000" value="1">
+          </div>
+          <div>
+            <label>Заметка</label>
+            <input id="keyNote" placeholder="например: оплата 01.01">
+          </div>
+        </div>
+        <label class="row" style="gap:8px; margin-top:12px; color:var(--text)">
+          <input type="checkbox" id="keyLifetime" style="width:auto"> навсегда
+        </label>
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" id="btnKeyCreate">Создать ключи</button>
+        </div>
+        <div class="msg" id="keyMsg"></div>
+        <div class="keys-out" id="keysOut">
+          <label>Новые ключи — скопируй и передай</label>
+          <textarea id="keysOutText" readonly></textarea>
+          <div class="row" style="margin-top:6px">
+            <button class="btn ghost sm" id="btnKeysCopy">Скопировать</button>
+          </div>
+        </div>
+
+        <h2 style="margin-top:22px">Все ключи</h2>
+        <table>
+          <thead><tr><th>Префикс</th><th>Срок</th><th>Использован</th><th>Заметка</th><th>Создан</th><th></th></tr></thead>
+          <tbody id="keysBody"></tbody>
+        </table>
+        <div class="msg" id="keysListMsg"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var TOKEN_KEY = 'vanta_token', ADMIN_KEY = 'vanta_admin_token';
+  var $ = function(id){ return document.getElementById(id); };
+  function lsGet(k){ try { return localStorage.getItem(k) || ''; } catch(e){ return ''; } }
+  function lsSet(k,v){ try { if (v) localStorage.setItem(k,v); else localStorage.removeItem(k); } catch(e){} }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function fmt(v){ if (!v) return '—'; var d = new Date(v); if (isNaN(d.getTime())) return String(v); return d.toLocaleString('ru-RU', {day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
+
+  var token = lsGet(TOKEN_KEY);
+  var adminToken = lsGet(ADMIN_KEY);
+  var user = null;
+
+  async function call(path, method, body, admin){
+    var headers = { 'Content-Type': 'application/json' };
+    if (admin && adminToken) headers.Authorization = 'Bearer ' + adminToken;
+    else if (!admin && token) headers.Authorization = 'Bearer ' + token;
+    var res;
+    try { res = await fetch(path, { method: method || 'GET', headers: headers, body: body ? JSON.stringify(body) : undefined }); }
+    catch(e){ return { ok:false, error:'Сервер недоступен.' }; }
+    try { return await res.json(); } catch(e){ return { ok:false, error:'Неверный ответ сервера.' }; }
+  }
+  function msg(id, text, ok){
+    var el = $(id); el.textContent = text || '';
+    el.className = 'msg' + (text ? (ok ? ' ok' : ' err') : '');
+  }
+
+  // ---------- вход / регистрация ----------
+  var mode = 'login';
+  function setAuthMode(next){
+    mode = next;
+    $('tabLogin').classList.toggle('on', mode === 'login');
+    $('tabReg').classList.toggle('on', mode === 'reg');
+    $('regOnly').classList.toggle('hidden', mode !== 'reg');
+    $('btnAuth').textContent = mode === 'login' ? 'Войти' : 'Зарегистрироваться';
+    msg('authMsg', '');
+  }
+  $('tabLogin').addEventListener('click', function(){ setAuthMode('login'); });
+  $('tabReg').addEventListener('click', function(){ setAuthMode('reg'); });
+
+  $('btnResend').addEventListener('click', async function(){
+    var email = $('authEmail').value.trim();
+    if (!email) return msg('authMsg', 'Укажи почту.', false);
+    var r = await call('/api/resend-code', 'POST', { email: email });
+    msg('authMsg', r.ok ? 'Код отправлен.' : (r.error || 'Не удалось отправить код.'), r.ok);
+  });
+
+  $('btnAuth').addEventListener('click', async function(){
+    var email = $('authEmail').value.trim(), pass = $('authPass').value;
+    if (!email || !pass) return msg('authMsg', 'Введи почту и пароль.', false);
+    if (mode === 'reg'){
+      var code = $('authCode').value.trim();
+      if (!code){
+        var reg = await call('/api/register', 'POST', { email: email, password: pass });
+        msg('authMsg', reg.ok ? ('Код отправлен. Введи его в поле «Код из письма»' + (reg.devCode ? ' (' + reg.devCode + ')' : '') + '.') : (reg.error || 'Ошибка регистрации.'), reg.ok);
+        return;
+      }
+      var ver = await call('/api/verify-email', 'POST', { email: email, code: code });
+      if (!ver.ok) return msg('authMsg', ver.error || 'Неверный код.', false);
+    }
+    var r = await call('/api/login', 'POST', { email: email, password: pass, client: 'web' });
+    if (!r.ok) return msg('authMsg', r.error || 'Не удалось войти.', false);
+    token = r.token; lsSet(TOKEN_KEY, token); user = r.user;
+    msg('authMsg', '');
+    showProfile();
+  });
+
+  $('btnLogout').addEventListener('click', async function(){
+    token = ''; lsSet(TOKEN_KEY, ''); user = null;
+    await call('/api/logout', 'POST', {});
+    showAuth();
+  });
+
+  // ---------- профиль ----------
+  function showAuth(){
+    $('authCard').classList.remove('hidden');
+    $('profileView').classList.add('hidden');
+  }
+  function showProfile(){
+    $('authCard').classList.add('hidden');
+    $('profileView').classList.remove('hidden');
+    render();
+    tryAdminOverview();
+  }
+
+  function render(){
+    var u = user; if (!u) return;
+    var sub = u.subscription || {};
+    var active = !!sub.active;
+    var b = $('subBanner');
+    b.className = 'banner ' + (active ? 'ok' : 'no');
+    b.textContent = active
+      ? (sub.lifetime ? 'Подписка активна: навсегда.' : 'Подписка активна до ' + fmt(sub.expiresAt) + '.')
+      : 'Подписки нет — мод в лаунчере и скачивание недоступны.';
+
+    var acc = [];
+    acc.push('<div class="k">Почта</div><div>' + esc(u.email) + ' <span class="pill ' + (u.emailVerified ? 'ok' : 'no') + '">' + (u.emailVerified ? 'подтверждена' : 'не подтверждена') + '</span></div>');
+    acc.push('<div class="k">Аккаунт создан</div><div>' + fmt(u.createdAt) + '</div>');
+    acc.push('<div class="k">Последний вход</div><div>' + fmt(u.lastLoginAt) + '</div>');
+    acc.push('<div class="k">Лаунчер</div><div>' + (u.launcherLinkedAt ? 'привязан' + (u.launcherDevice ? ' · ' + esc(u.launcherDevice) : '') : 'ещё не привязан') + '</div>');
+    acc.push('<div class="k">Входов всего</div><div>' + (u.loginCount || 0) + '</div>');
+    $('accKv').innerHTML = acc.join('');
+
+    var sk = [];
+    sk.push('<div class="k">Статус</div><div>' + (active ? '<span class="pill ok">активна</span>' : '<span class="pill no">нет</span>') + '</div>');
+    if (active){
+      sk.push('<div class="k">До</div><div>' + (sub.lifetime ? 'навсегда' : fmt(sub.expiresAt)) + '</div>');
+      sk.push('<div class="k">Источник</div><div>' + esc(sub.source || '—') + '</div>');
+    }
+    $('subKv').innerHTML = sk.join('');
+    $('redeemBox').classList.toggle('hidden', active && !!sub.lifetime);
+
+    var rows = u.logins || [];
+    $('loginsBody').innerHTML = rows.map(function(l){
+      return '<tr><td>' + fmt(l.at) + '</td><td>' + (l.client === 'launcher' ? 'лаунчер' : 'сайт') + '</td><td class="mono">' + esc(l.ip || '—') + '</td><td>' + esc(l.device || '—') + '</td></tr>';
+    }).join('');
+    $('loginsEmpty').classList.toggle('hidden', rows.length > 0);
+
+    var tg = u.telegram || {};
+    if (tg.linked){
+      $('tgState').textContent = 'Привязан' + (tg.username ? ' @' + tg.username : '') + (tg.linkedAt ? ' · ' + fmt(tg.linkedAt) : '') + '. Коды также приходят сюда.';
+    } else if (tg.botEnabled){
+      $('tgState').textContent = 'Не привязан. Привяжи — и коды будут дублироваться в Telegram.';
+    } else {
+      $('tgState').textContent = 'Бот не настроен на сервере (нет токена бота).';
+    }
+    $('btnTgLink').classList.toggle('hidden', !!tg.linked || !tg.botEnabled);
+    $('btnTgUnlink').classList.toggle('hidden', !tg.linked);
+  }
+
+  $('btnRedeem').addEventListener('click', async function(){
+    var key = $('redeemKey').value.trim();
+    if (!key) return msg('redeemMsg', 'Введи ключ активации.', false);
+    var r = await call('/api/redeem', 'POST', { key: key });
+    if (!r.ok) return msg('redeemMsg', r.error || 'Ключ не подошёл.', false);
+    if (r.token) { token = r.token; lsSet(TOKEN_KEY, token); }
+    if (r.user) user = r.user;
+    msg('redeemMsg', 'Ключ активирован — подписка активна.', true);
+    $('redeemKey').value = '';
+    render();
+  });
+
+  $('btnPw').addEventListener('click', async function(){
+    var cur = $('pwCur').value, nw = $('pwNew').value;
+    if (!cur || !nw) return msg('pwMsg', 'Заполни оба поля.', false);
+    var r = await call('/api/account/password', 'POST', { currentPassword: cur, newPassword: nw });
+    if (!r.ok) return msg('pwMsg', r.error || 'Не удалось сменить пароль.', false);
+    if (r.token) { token = r.token; lsSet(TOKEN_KEY, token); }
+    $('pwCur').value = ''; $('pwNew').value = '';
+    msg('pwMsg', 'Пароль изменён.', true);
+  });
+
+  $('btnTgLink').addEventListener('click', async function(){
+    msg('tgMsg', 'Создаю ссылку…', true);
+    var r = await call('/api/telegram/link', 'POST', {});
+    if (!r.ok) return msg('tgMsg', r.error || 'Не удалось создать ссылку.', false);
+    msg('tgMsg', (r.instruction || '') + (r.url ? ' Ссылка открыта в новой вкладке.' : ''), true);
+    if (r.url) window.open(r.url, '_blank', 'noopener');
+    setTimeout(loadMe, 4000);
+  });
+  $('btnTgUnlink').addEventListener('click', async function(){
+    var r = await call('/api/telegram/unlink', 'POST', {});
+    if (!r.ok) return msg('tgMsg', r.error || 'Не удалось отвязать.', false);
+    user = r.user; msg('tgMsg', 'Чат отвязан.', true); render();
+  });
+
+  // ---------- админ ----------
+  $('btnAdmLogin').addEventListener('click', async function(){
+    var email = $('admEmail').value.trim(), pass = $('admPass').value;
+    if (!pass) return msg('admMsg', 'Введи пароль.', false);
+    var r = await call('/api/admin/login', 'POST', email ? { email: email, password: pass } : { password: pass });
+    if (!r.ok) return msg('admMsg', r.error || 'Не удалось войти в админку.', false);
+    adminToken = r.token; lsSet(ADMIN_KEY, adminToken);
+    $('admPass').value = '';
+    msg('admMsg', '');
+    tryAdminOverview();
+  });
+
+  async function tryAdminOverview(){
+    if (!adminToken) { $('adminLoginBox').classList.remove('hidden'); $('adminPanel').classList.add('hidden'); return; }
+    var r = await call('/api/admin/overview', 'GET', null, true);
+    if (!r.ok){
+      adminToken = ''; lsSet(ADMIN_KEY, '');
+      $('adminLoginBox').classList.remove('hidden'); $('adminPanel').classList.add('hidden');
+      return;
+    }
+    $('adminLoginBox').classList.add('hidden');
+    $('adminPanel').classList.remove('hidden');
+    var me = r.me || {};
+    $('admWho').textContent = 'Вы вошли как ' + (me.email ? me.email : 'администратор по паролю');
+    var st = r.stats || {};
+    $('admStats').innerHTML = [
+      ['аккаунтов', st.accounts], ['с подпиской', st.subscribers], ['ключей', st.keys], ['свободных ключей', st.keysUnused]
+    ].map(function(p){ return '<span class="pill">' + p[0] + ': ' + (p[1] || 0) + '</span>'; }).join('');
+    var keys = r.keys || [];
+    $('keysBody').innerHTML = keys.map(function(k){
+      var how = k.lifetime ? 'навсегда' : (k.days + ' дн.');
+      return '<tr><td class="mono">' + esc(k.prefix) + '…</td><td>' + how + '</td><td>' + k.uses + ' / ' + k.maxUses + '</td><td>' + esc(k.note || '—') + '</td><td>' + fmt(k.createdAt) + '</td><td>' +
+        (k.revoked ? '<span class="pill no">отозван</span>' : '<button class="btn danger sm" data-revoke="' + esc(k.id) + '">Отозвать</button>') + '</td></tr>';
+    }).join('') || '<tr><td colspan="6" class="mut">Ключей пока нет.</td></tr>';
+  }
+
+  $('keysBody').addEventListener('click', async function(e){
+    var btn = e.target.closest('[data-revoke]'); if (!btn) return;
+    var id = btn.getAttribute('data-revoke');
+    btn.disabled = true;
+    var r = await call('/api/admin/key/revoke', 'POST', { id: id }, true);
+    msg('keysListMsg', r.ok ? 'Ключ отозван.' : (r.error || 'Не удалось отозвать.'), r.ok);
+    tryAdminOverview();
+  });
+
+  $('btnAdmRefresh').addEventListener('click', tryAdminOverview);
+
+  $('btnKeyCreate').addEventListener('click', async function(){
+    var payload = {
+      count: Number($('keyCount').value) || 1,
+      days: Number($('keyDays').value) || 30,
+      uses: Number($('keyUses').value) || 1,
+      lifetime: $('keyLifetime').checked,
+      note: $('keyNote').value.trim()
+    };
+    msg('keyMsg', 'Создаю…', true);
+    var r = await call('/api/admin/keys', 'POST', payload, true);
+    if (!r.ok){
+      if (r.code === 'ADMIN_REQUIRED' || r.error && /админ/i.test(r.error)) { adminToken = ''; lsSet(ADMIN_KEY, ''); tryAdminOverview(); }
+      return msg('keyMsg', r.error || 'Не удалось создать ключи.', false);
+    }
+    msg('keyMsg', r.message || 'Ключи созданы.', true);
+    $('keysOutText').value = (r.keys || []).join('\n');
+    $('keysOut').style.display = 'block';
+    $('keyNote').value = '';
+    tryAdminOverview();
+  });
+
+  $('btnKeysCopy').addEventListener('click', async function(){
+    var ta = $('keysOutText');
+    ta.select();
+    try { await navigator.clipboard.writeText(ta.value); msg('keyMsg', 'Скопировано.', true); }
+    catch(e){ document.execCommand('copy'); msg('keyMsg', 'Скопировано.', true); }
+  });
+
+  async function loadMe(){
+    if (!token) { showAuth(); return; }
+    var r = await call('/api/me', 'GET');
+    if (!r.ok){ token = ''; lsSet(TOKEN_KEY, ''); showAuth(); return; }
+    user = r.user;
+    showProfile();
+  }
+
+  setAuthMode('login');
+  loadMe();
+})();
+</script>
+</body>
+</html>
