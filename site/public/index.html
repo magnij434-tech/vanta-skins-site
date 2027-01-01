@@ -1760,6 +1760,33 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       </div>
     </div>
 
+    <!-- ПОЧТА -->
+    <div class="card" id="mailCard">
+      <h2>Почта (коды на e-mail)</h2>
+      <p class="mut" style="font-size:13px;margin:0 0 10px">Ключ хранится на сервере в <code>data/mail.json</code>, в браузер не отдаётся. На бесплатном Render SMTP-порты закрыты, поэтому используется HTTPS-API: Brevo или Resend.</p>
+      <div class="row">
+        <div>
+          <label>Провайдер</label>
+          <select id="mailProvider">
+            <option value="brevo">Brevo (brevo.com)</option>
+            <option value="resend">Resend (resend.com)</option>
+          </select>
+        </div>
+        <div>
+          <label>Почта отправителя</label>
+          <input id="mailFrom" type="email" placeholder="magnij434@gmail.com">
+        </div>
+      </div>
+      <label>API-ключ</label>
+      <input id="mailKey" type="password" autocomplete="off" placeholder="оставь пустым, чтобы не менять">
+      <div class="row" style="margin-top:10px">
+        <button id="mailSave">Сохранить</button>
+        <button id="mailClear">Очистить</button>
+        <button id="mailTest2">Проверить почту</button>
+      </div>
+      <div class="mut" id="mailState" style="font-size:12px;margin-top:8px"></div>
+    </div>
+
     <!-- ПАРОЛЬ -->
     <div class="card">
       <h2>Пароль администратора</h2>
@@ -1855,6 +1882,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     data = out;
     render();
     loadLogs();
+    loadMail();
   }
 
   function subTag(sub) {
@@ -2092,6 +2120,39 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     const out = await api('/api/admin/mail/test', 'POST', {});
     if (out.ok) q('mailInfo').textContent = 'Письмо ушло на ' + (out.to || '') + ' (канал: ' + (out.channel || '—') + ').';
     else q('mailInfo').textContent = 'Почта не ушла: ' + (out.error || 'канал не настроен') + (out.devMode ? ' Режим разработки: код показывается на экране.' : '');
+  });
+
+  // ---------- настройки почты ----------
+  function renderMail(m) {
+    if (!m) return;
+    q('mailProvider').value = m.provider || 'brevo';
+    q('mailFrom').value = m.from || '';
+    q('mailState').textContent = m.hasKey
+      ? 'Ключ сохранён: ' + (m.keyMask || '••••') + ' · канал: ' + (m.provider || '—') + ' · уведомления на ' + (m.notifyEmail || '')
+      : 'Ключ не задан — письма не уходят, код показывается на экране.';
+  }
+  async function loadMail() {
+    const out = await api('/api/admin/mail');
+    if (out.ok) renderMail(out.mail);
+  }
+  q('mailSave').addEventListener('click', async () => {
+    const out = await api('/api/admin/mail', 'POST', {
+      provider: q('mailProvider').value, apiKey: q('mailKey').value.trim(), from: q('mailFrom').value.trim(),
+    });
+    if (!out.ok) { q('mailState').textContent = out.error || 'Не сохранилось.'; return; }
+    q('mailKey').value = '';
+    renderMail(out.mail);
+  });
+  q('mailClear').addEventListener('click', async () => {
+    const out = await api('/api/admin/mail', 'POST', { clear: true });
+    if (out.ok) renderMail(out.mail);
+    q('mailState').textContent = out.ok ? 'Настройки почты очищены.' : (out.error || 'Не удалось.');
+  });
+  q('mailTest2').addEventListener('click', async () => {
+    q('mailInfo').textContent = 'Отправляю тестовое письмо…';
+    const out = await api('/api/admin/mail/test', 'POST', {});
+    if (out.ok) q('mailInfo').textContent = 'Письмо ушло на ' + (out.to || '') + ' (канал: ' + (out.channel || '—') + ').';
+    else q('mailInfo').textContent = 'Почта не ушла: ' + (out.error || 'канал не настроен');
   });
 
   // ---------- администраторы ----------

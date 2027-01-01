@@ -51,6 +51,7 @@ try {
       host: 'VANTA_SMTP_HOST', port: 'VANTA_SMTP_PORT', secure: 'VANTA_SMTP_SECURE',
       user: 'VANTA_SMTP_USER', pass: 'VANTA_SMTP_PASS', from: 'VANTA_SMTP_FROM',
       notifyEmail: 'VANTA_ADMIN_NOTIFY_EMAIL',
+      provider: 'VANTA_MAIL_PROVIDER', apiKey: 'VANTA_MAIL_API_KEY', apiFrom: 'VANTA_MAIL_FROM',
     };
     for (const key of Object.keys(map)) {
       if (cfg[key] != null && !process.env[map[key]]) process.env[map[key]] = String(cfg[key]);
@@ -2063,6 +2064,76 @@ async function handleAdminMailTest(req, res) {
   });
 }
 
+// ---------- настройки почты из админки (data/mail.json) ----------
+const MAIL_CFG_FILE = path.join(DATA_DIR, 'mail.json');
+const MAIL_ENV_MAP = {
+  host: 'VANTA_SMTP_HOST', port: 'VANTA_SMTP_PORT', secure: 'VANTA_SMTP_SECURE',
+  user: 'VANTA_SMTP_USER', pass: 'VANTA_SMTP_PASS', from: 'VANTA_SMTP_FROM',
+  notifyEmail: 'VANTA_ADMIN_NOTIFY_EMAIL',
+  provider: 'VANTA_MAIL_PROVIDER', apiKey: 'VANTA_MAIL_API_KEY', apiFrom: 'VANTA_MAIL_FROM',
+};
+function readMailCfgFile() {
+  try {
+    if (!fs.existsSync(MAIL_CFG_FILE)) return {};
+    return JSON.parse(fs.readFileSync(MAIL_CFG_FILE, 'utf8')) || {};
+  } catch (err) { return {}; }
+}
+function applyMailCfgToEnv(cfg) {
+  for (const key of Object.keys(MAIL_ENV_MAP)) {
+    if (cfg[key] != null && cfg[key] !== '') process.env[MAIL_ENV_MAP[key]] = String(cfg[key]);
+  }
+}
+function maskSecret(v) {
+  const s = String(v || '');
+  if (!s) return '';
+  return s.length <= 8 ? '••••' : s.slice(0, 4) + '••••' + s.slice(-4);
+}
+function mailConfigState() {
+  const cfg = readMailCfgFile();
+  const api = mailApiConfig();
+  return {
+    provider: (cfg.provider || api.provider || 'brevo'),
+    from: cfg.apiFrom || cfg.from || api.from || '',
+    hasKey: !!api.key,
+    keyMask: maskSecret(api.key),
+    source: cfg.apiKey || cfg.host || cfg.pass ? 'site' : (api.key || process.env.VANTA_SMTP_HOST ? 'env' : 'none'),
+    notifyEmail: ADMIN_NOTIFY_TO,
+  };
+}
+async function handleAdminMailConfig(req, res) {
+  const session = requireAdmin(req, res);
+  if (!session) return;
+  if (req.method === 'GET') return sendJson(res, 200, { ok: true, mail: mailConfigState(), channel: mailConfigState().hasKey ? (mailConfigState().provider) : 'none' });
+
+  const body = await readJson(req);
+  if (!body) return;
+  const cfg = readMailCfgFile();
+  if (body.clear) {
+    delete cfg.apiKey; delete cfg.provider; delete cfg.apiFrom;
+    delete cfg.host; delete cfg.port; delete cfg.secure; delete cfg.user; delete cfg.pass;
+    writeJsonAtomic(MAIL_CFG_FILE, cfg);
+    for (const k of Object.keys(MAIL_ENV_MAP)) delete process.env[MAIL_ENV_MAP[k]];
+    audit(req, 'admin-mail-config', { action: 'clear' });
+    return sendJson(res, 200, { ok: true, mail: mailConfigState(), message: 'Настройки почты очищены.' });
+  }
+  const provider = String(body.provider || cfg.provider || 'brevo').toLowerCase();
+  if (['brevo', 'resend'].indexOf(provider) < 0) return sendJson(res, 400, { ok: false, error: 'Провайдер: brevo или resend.' });
+  const key = String(body.apiKey || '').trim();
+  const from = String(body.from || '').trim();
+  if (from && !EMAIL_RE.test(extractMailAddress(from))) return sendJson(res, 400, { ok: false, error: 'Почта отправителя указана неверно.' });
+  if (key) cfg.apiKey = key;
+  cfg.provider = provider;
+  if (from) cfg.apiFrom = from;
+  writeJsonAtomic(MAIL_CFG_FILE, cfg);
+  applyMailCfgToEnv(cfg);
+  audit(req, 'admin-mail-config', { action: 'save', provider, hasKey: !!cfg.apiKey });
+  sendJson(res, 200, { ok: true, mail: mailConfigState(), message: 'Настройки почты сохранены.' });
+}
+function extractMailAddress(v) {
+  const m = /<([^>]+)>/.exec(String(v || ''));
+  return (m ? m[1] : String(v || '')).trim();
+}
+
 // ---------- персональный зашифрованный Python-скрипт ----------
 
 function randomIdent(prefix) {
@@ -2374,6 +2445,8 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
       if (pathname === '/api/admin/password' && method === 'POST') return await handleAdminPassword(req, res);
       if (pathname === '/api/admin/logs' && method === 'GET') return handleAdminLogs(req, res, url);
   if (pathname === '/api/admin/mail/test' && method === 'POST') return await handleAdminMailTest(req, res);
+  if (pathname === '/api/admin/mail' && method === 'GET') return await handleAdminMailConfig(req, res);
+  if (pathname === '/api/admin/mail' && method === 'POST') return await handleAdminMailConfig(req, res);
       return sendJson(res, 404, { ok: false, error: 'Неизвестный метод API.' });
     } catch (err) {
       console.error('[vanta-site] api error:', err);
