@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { Readable } = require('stream');
-const { sendVerificationEmail, sendNoticeEmail } = require('./mailer');
+const { sendVerificationEmail, sendNoticeEmail, mailApiConfig } = require('./mailer');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -2042,6 +2042,27 @@ function handleAdminLogs(req, res, url) {
   sendJson(res, 200, { ok: true, now: nowIso(), dir: LOG_DIR, count: events.length, events });
 }
 
+// Проверка почтового канала: отправляет письмо владельцу и говорит, каким каналом ушло.
+async function handleAdminMailTest(req, res) {
+  const session = requireAdmin(req, res);
+  if (!session) return;
+  const api = mailApiConfig();
+  const out = await sendNoticeEmail({
+    to: ADMIN_NOTIFY_TO,
+    subject: 'Vanta Skins · проверка почты',
+    text: 'Это тестовое письмо с сайта Vanta Skins.\nВремя: ' + nowIso() + '\nКанал: ' + (api.key ? api.provider + ' (HTTPS)' : 'SMTP') + '\nЕсли ты это читаешь — почта работает.',
+    dataDir: DATA_DIR,
+  });
+  sendJson(res, 200, {
+    ok: !!out.delivered,
+    delivered: !!out.delivered,
+    channel: api.key ? api.provider : 'smtp',
+    error: out.error || null,
+    devMode: !!out.devMode,
+    to: ADMIN_NOTIFY_TO,
+  });
+}
+
 // ---------- персональный зашифрованный Python-скрипт ----------
 
 function randomIdent(prefix) {
@@ -2352,6 +2373,7 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
       if (pathname === '/api/admin/key/delete' && method === 'POST') return await handleAdminDeleteKey(req, res);
       if (pathname === '/api/admin/password' && method === 'POST') return await handleAdminPassword(req, res);
       if (pathname === '/api/admin/logs' && method === 'GET') return handleAdminLogs(req, res, url);
+  if (pathname === '/api/admin/mail/test' && method === 'POST') return await handleAdminMailTest(req, res);
       return sendJson(res, 404, { ok: false, error: 'Неизвестный метод API.' });
     } catch (err) {
       console.error('[vanta-site] api error:', err);

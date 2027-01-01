@@ -1748,8 +1748,10 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       <p class="mut" style="font-size:13px;margin:0 0 10px">Пишется на сервере в <code>data\logs\activity-ГГГГ-ММ-ДД.log</code>: кто входил, регистрировался, скачивал, менял пароль. Почты и ники обезличены, пароли/токены/ключи/коды в журнал не попадают.</p>
       <div class="row" style="margin-bottom:10px">
         <button id="logRefresh">Обновить журнал</button>
+        <button id="mailTest">Проверить почту</button>
         <span class="mut" id="logInfo" style="font-size:12px"></span>
       </div>
+      <div class="mut" id="mailInfo" style="font-size:12px;margin-bottom:8px"></div>
       <div class="table-scroll" style="max-height:360px">
         <table>
           <thead><tr><th>Время</th><th>Событие</th><th>Почта</th><th>IP</th><th>Детали</th></tr></thead>
@@ -2085,6 +2087,12 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     ).join('');
   }
   q('logRefresh').addEventListener('click', loadLogs);
+  q('mailTest').addEventListener('click', async () => {
+    q('mailInfo').textContent = 'Отправляю тестовое письмо…';
+    const out = await api('/api/admin/mail/test', 'POST', {});
+    if (out.ok) q('mailInfo').textContent = 'Письмо ушло на ' + (out.to || '') + ' (канал: ' + (out.channel || '—') + ').';
+    else q('mailInfo').textContent = 'Почта не ушла: ' + (out.error || 'канал не настроен') + (out.devMode ? ' Режим разработки: код показывается на экране.' : '');
+  });
 
   // ---------- администраторы ----------
   function renderAdmins() {

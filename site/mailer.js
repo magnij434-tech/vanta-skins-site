@@ -229,6 +229,39 @@ async function sendTelegramCode(cfg, dataDir, to, code, purpose, chatOverride) {
   return chat;
 }
 
+// HTTPS-канал отправки почты: работает даже там, где SMTP-порты закрыты (Render free).
+// VANTA_MAIL_PROVIDER = resend | brevo, VANTA_MAIL_API_KEY = ключ, VANTA_MAIL_FROM = адрес отправителя.
+function mailApiConfig() {
+  const key = (process.env.VANTA_MAIL_API_KEY || '').trim();
+  const provider = (process.env.VANTA_MAIL_PROVIDER || 'resend').trim().toLowerCase();
+  const from = (process.env.VANTA_MAIL_FROM || 'Vanta Skins <onboarding@resend.dev>').trim();
+  const fromEmail = extractAddress(from);
+  return { key, provider, from, fromEmail };
+}
+
+async function sendHttpMail(cfg, to, subject, text) {
+  if (!cfg.key) throw new Error('нет VANTA_MAIL_API_KEY');
+  if (typeof fetch !== 'function') throw new Error('нужен Node 18+ (fetch)');
+  let res, body;
+  if (cfg.provider === 'brevo') {
+    res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': cfg.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sender: { email: cfg.fromEmail, name: 'Vanta Skins' }, to: [{ email: to }], subject, textContent: text }),
+    });
+    body = await res.text();
+  } else {
+    res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + cfg.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: cfg.from, to: [to], subject, text }),
+    });
+    body = await res.text();
+  }
+  if (!res.ok) throw new Error((cfg.provider || 'resend') + ' HTTP ' + res.status + ': ' + String(body || '').slice(0, 300));
+  return true;
+}
+
 async function sendVerificationEmail(options) {
   const { to, code, publicUrl, dataDir } = options;
   const isChange = options.purpose === 'change-email';
@@ -254,7 +287,18 @@ async function sendVerificationEmail(options) {
   ].join('\r\n');
 
   let emailOk = false, emailErr = '';
-  if (cfg.host) {
+  const apiCfg = mailApiConfig();
+  if (!emailOk && apiCfg.key) {
+    try {
+      await sendHttpMail(apiCfg, to, subject, text);
+      emailOk = true;
+      console.log('[vanta-mail] verification email sent via ' + apiCfg.provider + ' (HTTPS)');
+    } catch (err) {
+      emailErr = err.message;
+      console.error('[vanta-mail] http send error (' + apiCfg.provider + '):', err.message);
+    }
+  }
+  if (!emailOk && cfg.host) {
     try {
       await sendSmtp(cfg, to, subject, text);
       emailOk = true;
@@ -302,7 +346,7 @@ async function sendVerificationEmail(options) {
     delivered: false,
     devMode: false,
     via: { email: emailOk, telegram: tgOk },
-    error: emailErr || tgErr || 'Почта не настроена (нет VANTA_SMTP_HOST и VANTA_TG_TOKEN).',
+    error: emailErr || tgErr || 'Почта не настроена (нужен VANTA_MAIL_API_KEY, либо VANTA_SMTP_HOST, либо VANTA_TG_TOKEN).',
   };
 }
 
@@ -312,7 +356,18 @@ async function sendNoticeEmail(options) {
   const { to, subject, text, dataDir } = options;
   const cfg = smtpConfig();
   let emailOk = false, emailErr = '';
-  if (cfg.host) {
+  const apiCfg = mailApiConfig();
+  if (apiCfg.key) {
+    try {
+      await sendHttpMail(apiCfg, to, subject, text);
+      emailOk = true;
+      console.log('[vanta-mail] notice sent via ' + apiCfg.provider + ' (HTTPS)');
+    } catch (err) {
+      emailErr = err.message;
+      console.error('[vanta-mail] http notice error (' + apiCfg.provider + '):', err.message);
+    }
+  }
+  if (!emailOk && cfg.host) {
     try {
       await sendSmtp(cfg, to, subject, text);
       emailOk = true;
@@ -352,7 +407,7 @@ async function sendNoticeEmail(options) {
     }
     return { delivered: false, devMode: true, via: { email: false, telegram: false }, error: emailErr || tgErr || undefined };
   }
-  return { delivered: false, devMode: false, via: { email: false, telegram: false }, error: emailErr || tgErr || 'Почта не настроена (нет VANTA_SMTP_HOST и VANTA_TG_TOKEN).' };
+  return { delivered: false, devMode: false, via: { email: false, telegram: false }, error: emailErr || tgErr || 'Почта не настроена (нужен VANTA_MAIL_API_KEY, либо VANTA_SMTP_HOST, либо VANTA_TG_TOKEN).' };
 }
 
-module.exports = { sendVerificationEmail, sendNoticeEmail, smtpConfig, telegramConfig };
+module.exports = { sendVerificationEmail, sendNoticeEmail, smtpConfig, telegramConfig, mailApiConfig };
