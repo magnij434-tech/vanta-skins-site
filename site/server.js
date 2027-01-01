@@ -682,6 +682,7 @@ function publicUser(u) {
     launcherDevice: u.launcherDevice || null,
     lastLoginAt: u.lastLoginAt || null,
     banned: !!u.banned,
+    isAdmin: isAdminAccount(u),
     bannedAt: (u.banned && u.banned.at) || null,
     banReason: (u.banned && u.banned.reason) || null,
     telegram: publicTelegram(u),
@@ -924,6 +925,38 @@ function checkCaptcha(id, answer) {
   return String(answer == null ? '' : answer).trim() === 'clicked';
 }
 
+// ---------- требования к паролю ----------
+const WEAK_PASSWORDS = new Set([
+  'password', 'password1', 'password123', 'qwerty', 'qwerty123', '123456', '12345678', '123456789',
+  '1234567890', '111111', '000000', 'iloveyou', 'admin', 'admin123', 'vanta', 'vanta123', 'vantaskins',
+  'minecraft', 'minecraft123', 'qwertyuiop', 'letmein', 'welcome', 'monkey', 'dragon', 'football',
+  'abc123', '1111', '1234', 'qwe123', 'zaq12wsx', 'privet', 'privet123', 'yandex', 'samsung',
+]);
+
+// Возвращает текст проблемы или null, если пароль достаточно надёжный.
+function passwordProblem(pw) {
+  const s = typeof pw === 'string' ? pw : '';
+  if (s.length < 10) return 'Пароль должен быть не короче 10 символов.';
+  if (s.length > 200) return 'Пароль слишком длинный (максимум 200 символов).';
+  if (!/[a-z]/.test(s)) return 'Добавь в пароль строчные латинские буквы (a–z).';
+  if (!/[A-Z]/.test(s)) return 'Добавь в пароль заглавные латинские буквы (A–Z).';
+  if (!/[0-9]/.test(s)) return 'Добавь в пароль хотя бы одну цифру.';
+  const hasSpecial = /[^A-Za-z0-9]/.test(s);
+  if (!hasSpecial && s.length < 14) return 'Добавь спецсимвол (! ? # $ % & - _) или сделай пароль длиннее 14 символов.';
+  if (WEAK_PASSWORDS.has(s.toLowerCase())) return 'Такой пароль слишком простой — придумай другой.';
+  if (/(.)\1{2,}/.test(s)) return 'Слишком много одинаковых символов подряд (например aaa).';
+  const lower = s.toLowerCase();
+  for (const seq of ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm']) {
+    for (let i = 0; i + 4 <= seq.length; i++) {
+      const part = seq.slice(i, i + 4);
+      if (lower.includes(part) || lower.includes(part.split('').reverse().join(''))) {
+        return 'Нельзя использовать простые последовательности (1234, abcd, qwerty…).';
+      }
+    }
+  }
+  return null;
+}
+
 // ---------- API handlers ----------
 async function handleRegister(req, res) {
   let body;
@@ -935,7 +968,8 @@ async function handleRegister(req, res) {
   }
   const emailBad = emailProblem(email);
   if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
-  if (password.length < 6 || password.length > 200) return sendJson(res, 400, { ok: false, error: 'Пароль должен быть от 6 до 200 символов.' });
+  const weakNew = passwordProblem(password);
+  if (weakNew) return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: weakNew });
 
   const accounts = readAccounts();
   const existing = accounts.find((u) => u.email === email);
@@ -1453,6 +1487,13 @@ async function handleChangePassword(req, res) {
   if (newPassword.length < 6 || newPassword.length > 200) {
     return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'Новый пароль должен быть от 6 до 200 символов.' });
   }
+  const weakChange = passwordProblem(newPassword);
+  if (weakChange) {
+    return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: weakChange });
+  }
+  if (user.email && newPassword.toLowerCase().includes(String(user.email).split('@')[0].toLowerCase()) && String(user.email).split('@')[0].length >= 3) {
+    return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'Пароль не должен содержать часть почты (логин).' });
+  }
   if (newPassword === currentPassword) {
     return sendJson(res, 400, { ok: false, code: 'SAME_PASSWORD', error: 'Новый пароль совпадает с текущим.' });
   }
@@ -1960,15 +2001,42 @@ async function handleAdminPassword(req, res) {
     return sendJson(res, 403, { ok: false, error: 'Текущий пароль администратора неверный.' });
   }
   const next = typeof body.newPassword === 'string' ? body.newPassword : '';
-  if (next.length < 8 || next.length > 200) return sendJson(res, 400, { ok: false, error: 'Новый пароль администратора: от 8 до 200 символов.' });
+  const weakAdmin = passwordProblem(next);
+  if (weakAdmin) return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'Пароль администратора: ' + weakAdmin });
   saveAdminPassword(next);
   console.log('[vanta-site] admin password changed');
   audit(req, 'admin-password-changed', {});
   sendJson(res, 200, { ok: true, message: 'Пароль администратора изменён.' });
 }
 
-function handleAdminLogs(req, res, url) {
+// Удаление ключа активации из списка (безвозвратно).
+async function handleAdminDeleteKey(req, res) {
   if (!requireAdmin(req, res)) return;
+  let body;
+  try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
+  const id = clean(body.id, 40);
+  const prefix = clean(body.prefix, 40).toUpperCase();
+  const keys = readKeys();
+  const idx = keys.findIndex((k) => (id && k.id === id) || (prefix && k.prefix === prefix));
+  if (idx < 0) return sendJson(res, 404, { ok: false, error: 'Ключ не найден.' });
+  const [removed] = keys.splice(idx, 1);
+  writeKeys(keys);
+  console.log('[vanta-site] admin deleted key:', removed.prefix);
+  audit(req, 'admin-key-deleted', { prefix: removed.prefix });
+  sendJson(res, 200, { ok: true, message: 'Ключ удалён.' });
+}
+
+// Журнал событий видит только владелец (его аккаунт в списке админов) —
+// остальным администраторам отдаём 403.
+const LOGS_OWNER_EMAILS = String(process.env.VANTA_LOGS_OWNER_EMAIL || 'magnij434@gmail.com')
+  .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+function handleAdminLogs(req, res, url) {
+  const session = requireAdmin(req, res);
+  if (!session) return;
+  if (session.kind === 'account' && session.email && LOGS_OWNER_EMAILS.indexOf(String(session.email).toLowerCase()) < 0) {
+    return sendJson(res, 403, { ok: false, code: 'LOGS_FORBIDDEN', error: 'Журнал событий доступен только владельцу сайта.' });
+  }
   const limit = Number((url && url.searchParams && url.searchParams.get('limit')) || 200);
   const events = readAudit(limit);
   sendJson(res, 200, { ok: true, now: nowIso(), dir: LOG_DIR, count: events.length, events });
@@ -2281,6 +2349,7 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
       if (pathname === '/api/admin/account' && method === 'POST') return await handleAdminAccount(req, res);
       if (pathname === '/api/admin/keys' && method === 'POST') return await handleAdminKeys(req, res);
       if (pathname === '/api/admin/key/revoke' && method === 'POST') return await handleAdminRevokeKey(req, res);
+      if (pathname === '/api/admin/key/delete' && method === 'POST') return await handleAdminDeleteKey(req, res);
       if (pathname === '/api/admin/password' && method === 'POST') return await handleAdminPassword(req, res);
       if (pathname === '/api/admin/logs' && method === 'GET') return handleAdminLogs(req, res, url);
       return sendJson(res, 404, { ok: false, error: 'Неизвестный метод API.' });

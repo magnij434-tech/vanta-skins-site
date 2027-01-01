@@ -407,14 +407,15 @@
         '<td>' + esc(k.note || '—') + '</td>' +
         '<td>' + esc(fmt(k.createdAt)) + '</td>' +
         '<td>' + status + '</td>' +
-        '<td>' + (k.revoked ? '' : '<button class="small danger" data-revoke="' + esc(k.id) + '">Отозвать</button>') + '</td>' +
+        '<td>' + '<button class="small danger" data-delkey="' + esc(k.id) + '">Удалить</button>' + '</td>' +
       '</tr>';
     }).join('');
   }
   q('keyBody').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button[data-revoke]');
+    const btn = e.target.closest('button[data-delkey]');
     if (!btn) return;
-    const out = await api('/api/admin/key/revoke', { method: 'POST', body: { id: btn.dataset.revoke } });
+    if (!confirm('Удалить ключ навсегда? Восстановить его будет нельзя.')) return;
+    const out = await api('/api/admin/key/delete', { method: 'POST', body: { id: btn.dataset.delkey } });
     setMsg('keyMsg', out.message || out.error, out.ok);
     if (out.ok) load();
   });
@@ -478,6 +479,12 @@
     'admin-account-delete': 'аккаунт удалён',
     'admin-keys-created': 'созданы ключи',
     'admin-password-changed': 'пароль админки сменён',
+    'admin-key-deleted': 'ключ удалён',
+    'github-register': 'регистрация через GitHub',
+    'github-login': 'вход через GitHub',
+    'google-register': 'регистрация через Google',
+    'google-login': 'вход через Google',
+    'guard-ban': 'IP забанен защитой от флуда',
   };
 
   function logDetails(e) {

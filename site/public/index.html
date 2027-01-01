@@ -163,6 +163,7 @@ dialog{background:linear-gradient(180deg,#181328,#100c1a);border-color:rgba(168,
 <button type="button" class="btn" id="downloadLauncher">Скачать установщик</button>
 <button type="button" class="btn" id="downloadScript" hidden>Скачать Python-IDLE инжектор</button>
 <button type="button" class="btn ghost" id="openAuth">Войти / Регистрация</button>
+<button type="button" class="btn" id="vantaAdminBtn" hidden style="background:#7c5cff;border-color:#7c5cff;color:#fff">Админка</button>
 </div>
 </div>
 <div class="dl-note dl-idle" id="dlRun" hidden>
@@ -317,6 +318,19 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       if (user) localStorage.setItem('vanta_user', JSON.stringify(user));
       else localStorage.removeItem('vanta_user');
     } catch (e) {}
+    updateAdminBtn();
+  }
+  // Кнопка «Админка» и сама панель — только для аккаунтов из списка админов.
+  function updateAdminBtn() {
+    const b = q('vantaAdminBtn');
+    if (!b) return;
+    b.hidden = !(user && user.isAdmin);
+  }
+  function openAdminPanel() {
+    const wrap = q('vaAdmin');
+    if (!wrap) return;
+    wrap.hidden = false;
+    try { document.documentElement.style.overflow = 'hidden'; } catch (e) {}
   }
   let mode = 'login';
   let phase = 'login';
@@ -982,6 +996,8 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
   }
   (async () => {
     try {
+      if (q('vantaAdminBtn')) q('vantaAdminBtn').addEventListener('click', openAdminPanel);
+      updateAdminBtn();
       const cfg = await api('/api/config');
       googleClientId = (cfg && cfg.googleClientId) || '';
       if (googleClientId) initGoogle();
@@ -1191,7 +1207,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
           <label>Текущий пароль</label>
           <input id="vpPwCur" type="password" autocomplete="current-password">
           <label>Новый пароль</label>
-          <input id="vpPwNew" type="password" autocomplete="new-password" placeholder="минимум 6 символов">
+          <input id="vpPwNew" type="password" autocomplete="new-password" placeholder="от 10 символов: A-Z, a-z, цифры, спецсимвол">
           <div class="vprow" style="margin-top:10px"><button type="button" class="vpbtn primary" id="vpBtnPw">Сменить пароль</button></div>
           <div class="vpmsg" id="vpPwMsg"></div>
         </div>
@@ -1250,7 +1266,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
           <h3 style="margin-top:22px">Сменить пароль админки</h3>
           <div class="vpgrid">
             <div><label>Текущий пароль админки</label><input id="vpAdmPassCur" type="password" autocomplete="off"></div>
-            <div><label>Новый пароль (от 8 символов)</label><input id="vpAdmPassNew" type="password" autocomplete="off"></div>
+            <div><label>Новый пароль (от 10 символов: A-Z, a-z, цифры, спецсимвол)</label><input id="vpAdmPassNew" type="password" autocomplete="off"></div>
           </div>
           <div class="vprow" style="margin-top:12px"><button type="button" class="vpbtn primary" id="vpBtnAdmPass">Сменить пароль админки</button></div>
           <div class="vpmsg" id="vpAdmPassMsg"></div>
@@ -1424,9 +1440,29 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     render();
   });
 
+  function vpPwProblem(p) {
+    if (!p || p.length < 10) return 'Пароль должен быть не короче 10 символов.';
+    if (!/[a-z]/.test(p)) return 'Добавь строчные латинские буквы (a–z).';
+    if (!/[A-Z]/.test(p)) return 'Добавь заглавные латинские буквы (A–Z).';
+    if (!/[0-9]/.test(p)) return 'Добавь хотя бы одну цифру.';
+    if (!/[^A-Za-z0-9]/.test(p) && p.length < 14) return 'Добавь спецсимвол (! ? # $ % & - _) или сделай пароль длиннее 14 символов.';
+    if (/(.)\1{2,}/.test(p)) return 'Слишком много одинаковых символов подряд.';
+    var low = p.toLowerCase();
+    var seqs = ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+    for (var i = 0; i < seqs.length; i++) {
+      for (var j = 0; j + 4 <= seqs[i].length; j++) {
+        var part = seqs[i].slice(j, j + 4);
+        if (low.indexOf(part) >= 0 || low.indexOf(part.split('').reverse().join('')) >= 0) return 'Нельзя простые последовательности (1234, abcd, qwerty…).';
+      }
+    }
+    return '';
+  }
+
   $('vpBtnPw').addEventListener('click', async function () {
     var cur = $('vpPwCur').value, nw = $('vpPwNew').value;
     if (!cur || !nw) return msg('vpPwMsg', 'Заполни оба поля.', false);
+    var bad = vpPwProblem(nw);
+    if (bad) return msg('vpPwMsg', bad, false);
     var r = await call('/api/account/password', 'POST', { currentPassword: cur, newPassword: nw });
     if (!r.ok) return msg('vpPwMsg', r.error || 'Не удалось сменить пароль.', false);
     if (r.token) { token = r.token; lsSet(TOKEN_KEY, token); }
@@ -1472,16 +1508,17 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     $('vpKeysBody').innerHTML = keys.map(function (k) {
       var how = k.lifetime ? 'навсегда' : (k.days + ' дн.');
       return '<tr><td class="mono">' + esc(k.prefix) + '…</td><td>' + how + '</td><td>' + k.uses + ' / ' + k.maxUses + '</td><td>' + esc(k.note || '—') + '</td><td>' + fmt(k.createdAt) + '</td><td>' +
-        (k.revoked ? '<span class="vppill no">отозван</span>' : '<button type="button" class="vpbtn danger sm" data-revoke="' + esc(k.id) + '">Отозвать</button>') + '</td></tr>';
+        '<button type="button" class="vpbtn danger sm" data-delkey="' + esc(k.id) + '">Удалить</button>' + '</td></tr>';
     }).join('') || '<tr><td colspan="6" class="vpmut">Ключей пока нет.</td></tr>';
   }
 
   $('vpKeysBody').addEventListener('click', async function (e) {
-    var btn = e.target.closest('[data-revoke]'); if (!btn) return;
-    var id = btn.getAttribute('data-revoke');
+    var btn = e.target.closest('[data-delkey]'); if (!btn) return;
+    var id = btn.getAttribute('data-delkey');
+    if (!confirm('Удалить ключ навсегда? Восстановить его будет нельзя.')) return;
     btn.disabled = true;
-    var r = await call('/api/admin/key/revoke', 'POST', { id: id }, true);
-    msg('vpKeysListMsg', r.ok ? 'Ключ отозван.' : (r.error || 'Не удалось отозвать.'), r.ok);
+    var r = await call('/api/admin/key/delete', 'POST', { id: id }, true);
+    msg('vpKeysListMsg', r.ok ? 'Ключ удалён.' : (r.error || 'Не удалось удалить ключ.'), r.ok);
     tryAdminOverview();
   });
 
@@ -1530,5 +1567,578 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
   /* кнопка «Профиль» в шапке сайта обрабатывается в основном скрипте сайта: window.vantaProfileOpen() */
 })();
 
+</script>
+
+<style>
+#vaAdmin{position:fixed;inset:0;z-index:9998;overflow:auto;background:#0d0e14;color:#e8e9f2;font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+#vaAdmin[hidden]{display:none}
+#vaAdmin .va-close{position:sticky;top:0;float:right;margin:12px 14px 0 0;background:#1d2030;color:#e8e9f2;border:1px solid #282b3d;border-radius:9px;padding:7px 12px;font:inherit;cursor:pointer;z-index:2}
+#vaAdmin{
+    --bg: #0d0e14; --panel: #161822; --panel2: #1d2030; --line: #282b3d;
+    --txt: #e8e9f2; --mut: #8b90a6; --accent: #7c5cff; --ok: #4fd18b; --warn: #ffb454; --bad: #ff6b6b;
+  }
+#vaAdmin *{ box-sizing: border-box; }
+#vaAdmin{ margin: 0; background: var(--bg); color: var(--txt); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+#vaAdmin a{ color: var(--accent); }
+#vaAdmin .wrap{ max-width: 1180px; margin: 0 auto; padding: 22px 18px 60px; }
+#vaAdmin h1{ font-size: 22px; margin: 0 0 4px; letter-spacing: .2px; }
+#vaAdmin h2{ font-size: 15px; margin: 0 0 10px; color: #cfd2e6; text-transform: uppercase; letter-spacing: .08em; }
+#vaAdmin .mut{ color: var(--mut); }
+#vaAdmin .row{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+#vaAdmin .grow{ flex: 1 1 200px; }
+#vaAdmin .card{ background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+#vaAdmin input, #vaAdmin select, #vaAdmin textarea{
+    background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: 9px;
+    padding: 8px 10px; font: inherit; outline: none; width: 100%;
+  }
+#vaAdmin input:focus, #vaAdmin select:focus, #vaAdmin textarea:focus{ border-color: var(--accent); }
+#vaAdmin input[type=checkbox]{ width: auto; accent-color: var(--accent); }
+#vaAdmin label.f{ display: block; font-size: 12px; color: var(--mut); margin-bottom: 4px; }
+#vaAdmin .field{ width: 120px; }
+#vaAdmin .field.wide{ width: 220px; }
+#vaAdmin button{
+    background: var(--panel2); color: var(--txt); border: 1px solid var(--line); border-radius: 9px;
+    padding: 8px 13px; font: inherit; cursor: pointer; white-space: nowrap;
+  }
+#vaAdmin button:hover{ border-color: #3a3f57; }
+#vaAdmin button.primary{ background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+#vaAdmin button.primary:hover{ background: #6a4ae0; }
+#vaAdmin button.small{ padding: 4px 8px; font-size: 12px; border-radius: 7px; }
+#vaAdmin button.danger{ border-color: #4a2630; color: #ff9a9a; }
+#vaAdmin button.danger:hover{ background: #2a161c; }
+#vaAdmin .stats{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+#vaAdmin .stat{ background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+#vaAdmin .stat b{ display: block; font-size: 24px; font-weight: 700; }
+#vaAdmin .stat span{ color: var(--mut); font-size: 12px; }
+#vaAdmin table{ width: 100%; border-collapse: collapse; font-size: 13px; }
+#vaAdmin th{ text-align: left; color: var(--mut); font-weight: 600; font-size: 12px; padding: 8px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+#vaAdmin td{ padding: 8px 8px; border-bottom: 1px solid #1c1f2c; vertical-align: middle; }
+#vaAdmin tr:hover td{ background: #171a25; }
+#vaAdmin .tag{ display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); white-space: nowrap; }
+#vaAdmin .tag.ok{ color: var(--ok); border-color: #1e4a33; background: #10241a; }
+#vaAdmin .tag.warn{ color: var(--warn); border-color: #4a3a1a; background: #241d10; }
+#vaAdmin .tag.bad{ color: var(--bad); border-color: #4a2028; background: #241217; }
+#vaAdmin .acts{ display: flex; flex-wrap: wrap; gap: 5px; }
+#vaAdmin .table-scroll{ overflow-x: auto; }
+#vaAdmin .msg{ min-height: 20px; font-size: 13px; margin-top: 8px; }
+#vaAdmin .msg.ok{ color: var(--ok); }
+#vaAdmin .msg.err{ color: var(--bad); }
+#vaAdmin .login{ max-width: 380px; margin: 12vh auto 0; }
+#vaAdmin .keys-out{ margin-top: 12px; display: none; }
+#vaAdmin .keys-out textarea{ height: 110px; font-family: Consolas, monospace; font-size: 13px; }
+#vaAdmin .hide{ display: none !important; }
+#vaAdmin .head{ display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+#vaAdmin code{ font-family: Consolas, monospace; font-size: 12px; color: #c9cbe0; }
+#vaAdmin .toast{ position: fixed; right: 18px; bottom: 18px; background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 14px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 360px; }
+#vaAdmin .toast.show{ opacity: 1; }
+</style>
+<div id="vaAdmin" hidden>
+<button type="button" class="va-close" id="vaAdminClose">✕ Закрыть админку</button>
+
+<div class="wrap">
+
+  <!-- ВХОД -->
+  <section id="loginView" class="login card">
+    <h1>Vanta Skins <span class="mut" style="font-weight:400">· админ</span></h1>
+    <p class="mut" style="margin-top:4px">Панель управления аккаунтами, подписками и ключами.</p>
+    <div class="field" style="width:100%; margin-top:14px">
+      <label class="f" for="admEmail">Почта админ-аккаунта</label>
+      <input id="admEmail" type="email" autocomplete="username" placeholder="you@mail.ru">
+    </div>
+    <div class="field" style="width:100%; margin-top:10px">
+      <label class="f" for="admPass">Пароль</label>
+      <input id="admPass" type="password" autocomplete="current-password" placeholder="••••••••">
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="admLogin">Войти</button>
+      <span class="mut" id="admLoginHint">Можно войти аккаунтом из списка админов или общим паролем админки (без почты).</span>
+    </div>
+    <div class="msg err" id="admLoginMsg"></div>
+  </section>
+
+  <!-- ПАНЕЛЬ -->
+  <section id="panelView" class="hide">
+    <div class="head">
+      <div>
+        <h1>Vanta Skins <span class="mut" style="font-weight:400">· админ-панель</span></h1>
+        <div class="mut" id="updatedAt" style="font-size:12px"></div>
+      </div>
+      <div class="row">
+        <button id="admRefresh">Обновить</button>
+        <button class="danger" id="admLogout">Выйти</button>
+      </div>
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <!-- АККАУНТЫ -->
+    <div class="card">
+      <h2>Аккаунты</h2>
+      <div class="row" style="margin-bottom:10px">
+        <div class="grow"><input id="accSearch" placeholder="Поиск по почте…"></div>
+        <label class="row" style="gap:6px; font-size:13px"><input type="checkbox" id="accOnlySubs"> только с подпиской</label>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr>
+            <th>Почта</th><th>Подписка</th><th>Создан</th><th>Последний вход</th><th>Скрипты</th><th>Действия</th>
+          </tr></thead>
+          <tbody id="accBody"></tbody>
+        </table>
+      </div>
+      <div class="msg" id="accMsg"></div>
+    </div>
+
+    <!-- КЛЮЧИ -->
+    <div class="card">
+      <h2>Ключи активации</h2>
+      <div class="row">
+        <div class="field"><label class="f">Количество</label><input id="keyCount" type="number" min="1" max="100" value="1"></div>
+        <div class="field"><label class="f">Дней</label><input id="keyDays" type="number" min="1" max="3650" value="30"></div>
+        <div class="field"><label class="f">Активаций</label><input id="keyUses" type="number" min="1" max="1000" value="1"></div>
+        <div class="field wide"><label class="f">Заметка</label><input id="keyNote" placeholder="например: оплата 01.01"></div>
+        <label class="row" style="gap:6px; font-size:13px; margin-top:14px"><input type="checkbox" id="keyLifetime"> навсегда</label>
+        <button class="primary" id="keyCreate" style="margin-top:14px">Создать ключи</button>
+      </div>
+      <div class="keys-out" id="keysOut">
+        <div class="mut" style="font-size:12px; margin-bottom:4px">Сохрани ключи сейчас — второй раз они не покажутся:</div>
+        <textarea id="keysOutText" readonly></textarea>
+        <div class="row" style="margin-top:6px"><button class="small" id="keysCopy">Скопировать</button></div>
+      </div>
+      <div class="table-scroll" style="margin-top:14px">
+        <table>
+          <thead><tr><th>Ключ</th><th>Срок</th><th>Использован</th><th>Заметка</th><th>Создан</th><th>Статус</th><th></th></tr></thead>
+          <tbody id="keyBody"></tbody>
+        </table>
+      </div>
+      <div class="msg" id="keyMsg"></div>
+    </div>
+
+    <!-- СКРИПТЫ -->
+    <div class="card">
+      <h2>Выданные скрипты</h2>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Почта</th><th>Файл</th><th>Вариант</th><th>Дата</th></tr></thead>
+          <tbody id="scriptBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- АДМИНИСТРАТОРЫ -->
+    <div class="card">
+      <h2>Администраторы</h2>
+      <p class="mut" style="font-size:13px;margin:0 0 10px">Аккаунты, которые входят в панель своей почтой и паролем сайта. Можно указать ник (часть почты до @) или полный адрес.</p>
+      <div class="row">
+        <div class="grow"><input id="admAddValue" placeholder="dalkich или dalkich@mail.ru"></div>
+        <button id="admAddAdmin">Выдать доступ</button>
+      </div>
+      <div class="table-scroll" style="margin-top:12px">
+        <table>
+          <thead><tr><th>Аккаунт</th><th>Добавлен</th><th>Действие</th></tr></thead>
+          <tbody id="adminsBody"></tbody>
+        </table>
+      </div>
+      <div class="msg" id="adminsMsg"></div>
+    </div>
+
+    <!-- ЖУРНАЛ -->
+    <div class="card">
+      <h2>Журнал событий</h2>
+      <p class="mut" style="font-size:13px;margin:0 0 10px">Пишется на сервере в <code>data\logs\activity-ГГГГ-ММ-ДД.log</code>: кто входил, регистрировался, скачивал, менял пароль. Почты и ники обезличены, пароли/токены/ключи/коды в журнал не попадают.</p>
+      <div class="row" style="margin-bottom:10px">
+        <button id="logRefresh">Обновить журнал</button>
+        <span class="mut" id="logInfo" style="font-size:12px"></span>
+      </div>
+      <div class="table-scroll" style="max-height:360px">
+        <table>
+          <thead><tr><th>Время</th><th>Событие</th><th>Почта</th><th>IP</th><th>Детали</th></tr></thead>
+          <tbody id="logBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ПАРОЛЬ -->
+    <div class="card">
+      <h2>Пароль администратора</h2>
+      <div class="row">
+        <div class="field wide"><label class="f">Текущий пароль</label><input id="admCur" type="password" autocomplete="current-password"></div>
+        <div class="field wide"><label class="f">Новый пароль</label><input id="admNew" type="password" autocomplete="new-password"></div>
+        <button id="admPassSave" style="margin-top:14px">Сменить</button>
+      </div>
+      <div class="msg" id="admPassMsg"></div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+
+</div>
+<script>
+
+(function () {
+  'use strict';
+  const KEY = 'vanta_admin_token';
+  let token = '';
+  try { token = localStorage.getItem(KEY) || ''; } catch (e) { token = ''; }
+  let data = null;
+
+  const q = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (iso) => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (!isFinite(d.getTime())) return '—';
+    return d.toLocaleDateString('ru-RU') + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  };
+  const toast = (text) => {
+    const t = q('toast'); t.textContent = text; t.classList.add('show');
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600);
+  };
+  const setMsg = (id, text, ok) => {
+    const el = q(id); el.textContent = text || ''; el.className = 'msg ' + (ok ? 'ok' : 'err');
+  };
+
+  async function api(path, opts) {
+    const o = Object.assign({ method: 'GET', headers: {} }, opts || {});
+    o.headers = Object.assign({}, o.headers);
+    if (token) o.headers.Authorization = 'Bearer ' + token;
+    if (o.body && typeof o.body !== 'string') { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(o.body); }
+    let res;
+    try { res = await fetch(path, o); } catch (e) { return { ok: false, error: 'Нет связи с сервером.' }; }
+    let payload = {};
+    try { payload = await res.json(); } catch (e) { payload = {}; }
+    if (res.status === 401 && path !== '/api/admin/login') {
+      signOut('Сессия администратора истекла — войди заново.');
+    }
+    payload._status = res.status;
+    return payload;
+  }
+
+  function signOut(message) {
+    token = data = '';
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    q('panelView').classList.add('hide');
+    q('loginView').classList.remove('hide');
+    q('admLoginMsg').textContent = message || '';
+  }
+
+  function showPanel() {
+    q('loginView').classList.add('hide');
+    q('panelView').classList.remove('hide');
+  }
+
+  // ---------- вход ----------
+  async function doLogin() {
+    const email = q('admEmail').value.trim();
+    const password = q('admPass').value;
+    if (!password) { q('admLoginMsg').textContent = 'Введи пароль.'; return; }
+    const out = await api('/api/admin/login', { method: 'POST', body: email ? { email, password } : { password } });
+    if (!out.ok) { q('admLoginMsg').textContent = out.error || 'Неверный пароль.'; return; }
+    token = out.token;
+    try { localStorage.setItem(KEY, token); } catch (e) {}
+    q('admPass').value = '';
+    q('admLoginMsg').textContent = '';
+    showPanel();
+    load();
+  }
+  q('admLogin').addEventListener('click', doLogin);
+  q('admPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+  q('admLogout').addEventListener('click', () => signOut(''));
+
+  // ---------- загрузка ----------
+  async function load() {
+    const out = await api('/api/admin/overview');
+    if (!out.ok) { if (out._status !== 401) toast(out.error || 'Ошибка загрузки'); return; }
+    data = out;
+    render();
+    loadLogs();
+  }
+
+  function subTag(sub) {
+    if (!sub) return '<span class="tag">нет</span>';
+    if (sub.active && sub.lifetime) return '<span class="tag ok">навсегда</span>';
+    if (sub.active) return '<span class="tag ok">до ' + esc(fmt(sub.expiresAt)) + '</span>';
+    if (sub.expired) return '<span class="tag bad">истекла ' + esc(fmt(sub.expiresAt)) + '</span>';
+    return '<span class="tag">нет</span>';
+  }
+
+  function render() {
+    if (!data) return;
+    const s = data.stats || {};
+    q('updatedAt').textContent = 'Данные на ' + fmt(data.now);
+    q('stats').innerHTML =
+      '<div class="stat"><b>' + (s.accounts || 0) + '</b><span>Аккаунтов (подтверждено ' + (s.verified || 0) + ')</span></div>' +
+      '<div class="stat"><b>' + (s.subscribers || 0) + '</b><span>С подпиской</span></div>' +
+      '<div class="stat"><b>' + (s.keysUnused || 0) + '</b><span>Свободных ключей из ' + (s.keys || 0) + '</span></div>' +
+      '<div class="stat"><b>' + (s.scripts || 0) + '</b><span>Выдано скриптов</span></div>';
+    renderAccounts();
+    renderKeys();
+    renderScripts();
+    renderAdmins();
+  }
+
+  function renderAccounts() {
+    const list = data.accounts || [];
+    const needle = (q('accSearch').value || '').trim().toLowerCase();
+    const onlySubs = q('accOnlySubs').checked;
+    const rows = list.filter((a) => {
+      if (onlySubs && !(a.subscription && a.subscription.active)) return false;
+      if (needle && a.email.toLowerCase().indexOf(needle) < 0) return false;
+      return true;
+    });
+    if (!rows.length) {
+      q('accBody').innerHTML = '<tr><td colspan="6" class="mut">Аккаунтов нет.</td></tr>';
+      return;
+    }
+    q('accBody').innerHTML = rows.map((a) => {
+      const e = encodeURIComponent(a.email);
+      return '<tr>' +
+        '<td>' + esc(a.email) + (a.emailVerified ? '' : ' <span class="tag warn">не подтверждена</span>') +
+          (a.banned ? ' <span class="tag bad" title="' + esc(a.banReason || '') + '">забанен</span>' : '') + '</td>' +
+        '<td>' + subTag(a.subscription) + '</td>' +
+        '<td>' + esc(fmt(a.createdAt)) + '</td>' +
+        '<td>' + esc(fmt(a.lastLoginAt)) + (a.launcherLinkedAt ? '<div class="mut" style="font-size:11px">лаунчер: ' + esc(fmt(a.launcherLinkedAt)) + '</div>' : '') + '</td>' +
+        '<td>' + (a.scripts || 0) + '</td>' +
+        '<td><div class="acts">' +
+          '<button class="small" data-sub="30" data-email="' + e + '">+30 дн</button>' +
+          '<button class="small" data-sub="7" data-email="' + e + '">+7 дн</button>' +
+          '<button class="small" data-subdays="1" data-email="' + e + '">Своё число дней</button>' +
+          '<button class="small" data-life="1" data-email="' + e + '">Навсегда</button>' +
+          '<button class="small" data-unsub="1" data-email="' + e + '">Снять</button>' +
+          '<button class="small" data-sessions="1" data-email="' + e + '">Сессии</button>' +
+          (a.banned
+            ? '<button class="small" data-unban="1" data-email="' + e + '">Разбанить</button>'
+            : '<button class="small danger" data-ban="1" data-email="' + e + '">Забанить</button>') +
+          '<button class="small danger" data-del="1" data-email="' + e + '">Удалить</button>' +
+        '</div></td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  q('accBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const email = decodeURIComponent(btn.getAttribute('data-email') || '');
+    if (!email) return;
+    try {
+      if (btn.dataset.del) {
+        if (!confirm('Удалить аккаунт ' + email + '? Это необратимо.')) return;
+        const out = await api('/api/admin/account', { method: 'POST', body: { email, action: 'delete' } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.ban) {
+        const reason = prompt('Причина бана для ' + email + ':', 'нарушение правил');
+        if (reason === null) return;
+        const out = await api('/api/admin/account', { method: 'POST', body: { email, action: 'ban', reason } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.unban) {
+        const out = await api('/api/admin/account', { method: 'POST', body: { email, action: 'unban' } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.subdays) {
+        const raw = prompt('На сколько дней продлить ' + email + '?', '30');
+        if (raw === null) return;
+        const days = Number(raw);
+        if (!days || days < 1) { setMsg('accMsg', 'Нужно число дней больше нуля.', false); return; }
+        const out = await api('/api/admin/subscribe', { method: 'POST', body: { email, days } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.sessions) {
+        const out = await api('/api/admin/account', { method: 'POST', body: { email, action: 'revoke-sessions' } });
+        setMsg('accMsg', out.message || out.error, out.ok);
+      } else if (btn.dataset.unsub) {
+        const out = await api('/api/admin/subscribe', { method: 'POST', body: { email, action: 'unsubscribe' } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.life) {
+        const out = await api('/api/admin/subscribe', { method: 'POST', body: { email, lifetime: true } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      } else if (btn.dataset.sub) {
+        const out = await api('/api/admin/subscribe', { method: 'POST', body: { email, days: Number(btn.dataset.sub) } });
+        setMsg('accMsg', out.message || out.error, out.ok); if (out.ok) load();
+      }
+    } catch (err) { setMsg('accMsg', 'Ошибка: ' + err.message, false); }
+  });
+  q('accSearch').addEventListener('input', renderAccounts);
+  q('accOnlySubs').addEventListener('change', renderAccounts);
+  q('admRefresh').addEventListener('click', load);
+
+  // ---------- ключи ----------
+  function renderKeys() {
+    const rows = data.keys || [];
+    if (!rows.length) {
+      q('keyBody').innerHTML = '<tr><td colspan="7" class="mut">Ключей пока нет.</td></tr>';
+      return;
+    }
+    q('keyBody').innerHTML = rows.map((k) => {
+      const term = k.lifetime ? 'навсегда' : (k.days + ' дн.');
+      const used = k.uses + '/' + k.maxUses;
+      const status = k.revoked ? '<span class="tag bad">отозван</span>'
+        : (k.uses >= k.maxUses ? '<span class="tag">использован</span>' : '<span class="tag ok">активен</span>');
+      return '<tr>' +
+        '<td><code>' + esc(k.prefix) + '…</code></td>' +
+        '<td>' + esc(term) + '</td><td>' + esc(used) + '</td>' +
+        '<td>' + esc(k.note || '—') + '</td>' +
+        '<td>' + esc(fmt(k.createdAt)) + '</td>' +
+        '<td>' + status + '</td>' +
+        '<td>' + '<button class="small danger" data-delkey="' + esc(k.id) + '">Удалить</button>' + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+  q('keyBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-delkey]');
+    if (!btn) return;
+    if (!confirm('Удалить ключ навсегда? Восстановить его будет нельзя.')) return;
+    const out = await api('/api/admin/key/delete', { method: 'POST', body: { id: btn.dataset.delkey } });
+    setMsg('keyMsg', out.message || out.error, out.ok);
+    if (out.ok) load();
+  });
+  q('keyCreate').addEventListener('click', async () => {
+    const body = {
+      count: Number(q('keyCount').value) || 1,
+      days: Number(q('keyDays').value) || 30,
+      uses: Number(q('keyUses').value) || 1,
+      lifetime: q('keyLifetime').checked,
+      note: q('keyNote').value,
+    };
+    const out = await api('/api/admin/keys', { method: 'POST', body });
+    if (!out.ok) { setMsg('keyMsg', out.error || 'Не удалось создать ключи.', false); return; }
+    setMsg('keyMsg', out.message || ('Создано ключей: ' + out.keys.length), true);
+    q('keysOutText').value = out.keys.join('\n');
+    q('keysOut').style.display = 'block';
+    load();
+  });
+  q('keysCopy').addEventListener('click', async () => {
+    const ta = q('keysOutText');
+    try { await navigator.clipboard.writeText(ta.value); toast('Ключи скопированы'); }
+    catch (e) { ta.select(); document.execCommand('copy'); toast('Ключи скопированы'); }
+  });
+
+  // ---------- скрипты ----------
+  function renderScripts() {
+    const rows = data.scripts || [];
+    if (!rows.length) {
+      q('scriptBody').innerHTML = '<tr><td colspan="4" class="mut">Скрипты ещё не скачивали.</td></tr>';
+      return;
+    }
+    q('scriptBody').innerHTML = rows.map((s) =>
+      '<tr><td>' + esc(s.email) + '</td><td><code>' + esc(s.fileName) + '</code></td><td><code>' + esc(s.variant || '—') + '</code></td><td>' + esc(fmt(s.issuedAt)) + '</td></tr>'
+    ).join('');
+  }
+
+  // ---------- журнал событий ----------
+  const EVENT_LABELS = {
+    'register': 'регистрация',
+    'register-resend': 'повтор письма',
+    'verify-email': 'почта подтверждена',
+    'code-resend': 'код отправлен снова',
+    'login': 'вход',
+    'login-failed': 'неудачный вход',
+    'login-blocked': 'вход заблокирован (перебор)',
+    'logout': 'выход',
+    'password-changed': 'пароль изменён',
+    'email-change-request': 'запрос смены почты',
+    'email-changed': 'почта изменена',
+    'key-redeemed': 'активация ключа',
+    'download-setup': 'скачивание установщика',
+    'download-launcher': 'скачивание лаунчера',
+    'download-mod': 'скачивание мода',
+    'script-issued': 'выдан скрипт',
+    'admin-login': 'вход в админку',
+    'admin-login-failed': 'неудачный вход в админку',
+    'admin-login-denied': 'отказ в доступе к админке',
+    'admin-list-add': 'выдан доступ админа',
+    'admin-list-remove': 'снят доступ админа',
+    'admin-subscription': 'изменена подписка',
+    'admin-account-delete': 'аккаунт удалён',
+    'admin-keys-created': 'созданы ключи',
+    'admin-password-changed': 'пароль админки сменён',
+    'admin-key-deleted': 'ключ удалён',
+    'github-register': 'регистрация через GitHub',
+    'github-login': 'вход через GitHub',
+    'google-register': 'регистрация через Google',
+    'google-login': 'вход через Google',
+    'guard-ban': 'IP забанен защитой от флуда',
+  };
+
+  function logDetails(e) {
+    const skip = new Set(['t', 'ev', 'ip', 'ua', 'email']);
+    const parts = [];
+    for (const k of Object.keys(e)) {
+      if (skip.has(k)) continue;
+      const v = e[k];
+      if (v === null || v === undefined || v === '') continue;
+      parts.push(k + '=' + (typeof v === 'object' ? JSON.stringify(v) : String(v)));
+    }
+    return parts.join(' ');
+  }
+
+  async function loadLogs() {
+    const out = await api('/api/admin/logs?limit=200');
+    if (!out.ok) { q('logInfo').textContent = out.error || 'Журнал недоступен.'; return; }
+    const rows = (out.events || []).slice().reverse();
+    q('logInfo').textContent = 'событий: ' + rows.length + ' · файл ' + (out.dir || '');
+    if (!rows.length) {
+      q('logBody').innerHTML = '<tr><td colspan="5" class="mut">Пока пусто.</td></tr>';
+      return;
+    }
+    q('logBody').innerHTML = rows.map((e) =>
+      '<tr><td>' + esc(fmt(e.t)) + '</td><td>' + esc(EVENT_LABELS[e.ev] || e.ev) + '</td><td>' + esc(e.email || '—') + '</td>' +
+      '<td><code>' + esc(e.ip || '—') + '</code></td><td class="mut">' + esc(logDetails(e)) + '</td></tr>'
+    ).join('');
+  }
+  q('logRefresh').addEventListener('click', loadLogs);
+
+  // ---------- администраторы ----------
+  function renderAdmins() {
+    const rows = data.admins || [];
+    if (!rows.length) {
+      q('adminsBody').innerHTML = '<tr><td colspan="3" class="mut">Пока никто не добавлен — работать можно только общим паролем админки.</td></tr>';
+      return;
+    }
+    q('adminsBody').innerHTML = rows.map((a) =>
+      '<tr><td><code>' + esc(a.value) + '</code></td><td>' + esc(a.addedAt ? fmt(a.addedAt) : 'из настроек сервера') + '</td>' +
+      '<td><button class="danger admin-rm" data-value="' + esc(a.value) + '">Снять</button></td></tr>'
+    ).join('');
+  }
+  q('adminsBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('.admin-rm');
+    if (!btn) return;
+    await changeAdmin('remove', btn.getAttribute('data-value'));
+  });
+  q('admAddAdmin').addEventListener('click', async () => {
+    const value = q('admAddValue').value.trim();
+    if (!value) { setMsg('adminsMsg', 'Укажи ник или почту.', false); return; }
+    await changeAdmin('add', value);
+  });
+  async function changeAdmin(action, value) {
+    const out = await api('/api/admin/admins', { method: 'POST', body: { action, value } });
+    setMsg('adminsMsg', out.message || out.error, out.ok);
+    if (out.ok) {
+      data.admins = out.admins || [];
+      renderAdmins();
+      if (action === 'add') q('admAddValue').value = '';
+    }
+  }
+
+  // ---------- пароль админа ----------
+  q('admPassSave').addEventListener('click', async () => {
+    const out = await api('/api/admin/password', {
+      method: 'POST',
+      body: { currentPassword: q('admCur').value, newPassword: q('admNew').value },
+    });
+    setMsg('admPassMsg', out.message || out.error, out.ok);
+    if (out.ok) { q('admCur').value = ''; q('admNew').value = ''; }
+  });
+
+  // ---------- старт ----------
+  (async function start() {
+    if (!token) return;
+    q('panelView').classList.remove('hide');
+    q('loginView').classList.add('hide');
+    const out = await api('/api/admin/overview');
+    if (out.ok) { data = out; render(); } else if (out._status !== 401) { signOut(''); }
+  })();
+})();
+
+(function(){var wrap=document.getElementById("vaAdmin");var btn=document.getElementById("vaAdminClose");if(btn)btn.addEventListener("click",function(){wrap.hidden=true;document.documentElement.style.overflow="";});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!wrap.hidden){wrap.hidden=true;document.documentElement.style.overflow="";}});})();
 </script>
 </body></html>
