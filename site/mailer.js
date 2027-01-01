@@ -234,7 +234,7 @@ async function sendTelegramCode(cfg, dataDir, to, code, purpose, chatOverride) {
 function mailApiConfig() {
   const key = (process.env.VANTA_MAIL_API_KEY || '').trim();
   const provider = (process.env.VANTA_MAIL_PROVIDER || 'brevo').trim().toLowerCase();
-  const from = (process.env.VANTA_MAIL_FROM || 'Vanta Skins <onboarding@resend.dev>').trim();
+  const from = (process.env.VANTA_MAIL_FROM || process.env.VANTA_ADMIN_NOTIFY_EMAIL || 'magnij434@gmail.com').trim();
   const fromEmail = extractAddress(from);
   return { key, provider, from, fromEmail };
 }
