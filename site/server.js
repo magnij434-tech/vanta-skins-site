@@ -893,31 +893,21 @@ function streamFile(res, filePath, downloadName) {
   return true;
 }
 
-// ---------- капча (простая арифметическая картинка) ----------
+// ---------- капча: галочка «Я не робот» ----------
 const captchaStore = new Map();
-function rndInt(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
 function makeCaptcha() {
   const now = Date.now();
   for (const [k, v] of captchaStore) if (v.exp < now) captchaStore.delete(k);
-  const a = rndInt(1, 9), b = rndInt(1, 9);
-  const mul = Math.random() < 0.5;
-  const answer = mul ? a * b : a + b;
-  const text = a + (mul ? ' × ' : ' + ') + b + ' = ?';
   const id = crypto.randomBytes(16).toString('hex');
-  captchaStore.set(id, { answer: String(answer), exp: now + 10 * 60 * 1000 });
-  let noise = '';
-  for (let i = 0; i < 7; i++) {
-    noise += '<line x1="' + rndInt(0, 220) + '" y1="' + rndInt(0, 64) + '" x2="' + rndInt(0, 220) + '" y2="' + rndInt(0, 64) +
-      '" stroke="rgba(' + rndInt(90, 170) + ',' + rndInt(120, 200) + ',' + rndInt(160, 240) + ',0.35)" stroke-width="' + rndInt(1, 2) + '"/>';
-  }
-  for (let i = 0; i < 10; i++) {
-    noise += '<circle cx="' + rndInt(0, 220) + '" cy="' + rndInt(0, 64) + '" r="' + rndInt(1, 3) +
-      '" fill="rgba(' + rndInt(120, 220) + ',' + rndInt(120, 220) + ',' + rndInt(120, 220) + ',0.35)"/>';
-  }
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="64" viewBox="0 0 220 64" role="img" aria-label="Капча">' +
-    '<rect width="220" height="64" rx="10" fill="#0f1524"/>' + noise +
-    '<text x="110" y="43" text-anchor="middle" font-family="Consolas,monospace" font-size="27" font-weight="700" fill="#7ce7c6" letter-spacing="3" transform="rotate(-3 110 32)">' + text + '</text></svg>';
-  return { id, svg };
+  captchaStore.set(id, { clicked: false, exp: now + 10 * 60 * 1000 });
+  return { id };
+}
+function clickCaptcha(id) {
+  const it = captchaStore.get(String(id || ''));
+  if (!it || it.exp < Date.now()) return false;
+  it.clicked = true;
+  it.clickedAt = Date.now();
+  return true;
 }
 function checkCaptcha(id, answer) {
   if (!id) return false;
@@ -925,7 +915,8 @@ function checkCaptcha(id, answer) {
   const it = captchaStore.get(key);
   captchaStore.delete(key);
   if (!it || it.exp < Date.now()) return false;
-  return String(answer == null ? '' : answer).trim() === it.answer;
+  if (!it.clicked) return false;
+  return String(answer == null ? '' : answer).trim() === 'clicked';
 }
 
 // ---------- API handlers ----------
@@ -935,7 +926,7 @@ async function handleRegister(req, res) {
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
   if (!checkCaptcha(body.captchaId, body.captchaAnswer)) {
-    return sendJson(res, 400, { ok: false, code: 'CAPTCHA', error: 'Капча введена неверно. Обнови картинку и попробуй ещё раз.' });
+    return sendJson(res, 400, { ok: false, code: 'CAPTCHA', error: 'Подтверди, что ты не робот: нажми на галочку «Я не робот» и попробуй ещё раз.' });
   }
   const emailBad = emailProblem(email);
   if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
@@ -1925,7 +1916,15 @@ const server = http.createServer(async (req, res) => {
       }
       if (pathname === '/api/captcha' && method === 'GET') {
         const c = makeCaptcha();
-        return sendJson(res, 200, { ok: true, id: c.id, svg: c.svg });
+        return sendJson(res, 200, { ok: true, id: c.id, click: true });
+      }
+      if (pathname === '/api/captcha' && method === 'POST') {
+        let body;
+        try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
+        if (!clickCaptcha(body && body.id)) {
+          return sendJson(res, 400, { ok: false, code: 'CAPTCHA', error: 'Проверка устарела. Нажми на галочку ещё раз.' });
+        }
+        return sendJson(res, 200, { ok: true });
       }
       if (pathname === '/api/config' && method === 'GET') {
         return sendJson(res, 200, { ok: true, googleClientId: (process.env.VANTA_GOOGLE_CLIENT_ID || '').trim() });
