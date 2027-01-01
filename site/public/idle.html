@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python IDLE · Vanta Skins</title>
+<style>
+  :root { --bg:#f0f0f0; --panel:#fff; --line:#b8b8b8; --txt:#111; --accent:#0b6cd4; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: #1b1d22; color: var(--txt); font: 13px/1.45 "Segoe UI", Tahoma, Arial, sans-serif; display: flex; flex-direction: column; }
+  .top { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #14161a; color: #e8eaf0; }
+  .top a { color: #9fc6ff; text-decoration: none; font-size: 13px; }
+  .top b { font-weight: 700; }
+  .win { flex: 1; display: flex; flex-direction: column; margin: 12px; border: 1px solid #6e6e6e; border-radius: 6px; background: var(--bg); overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.45); min-height: 0; }
+  .title { background: linear-gradient(#2b2b2b,#1f1f1f); color: #f2f2f2; font-size: 12px; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center; }
+  .title span.dots { opacity: .6; letter-spacing: 3px; }
+  .menu { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: #e9e9e9; }
+  .menu button { font: 12px "Segoe UI", Tahoma, Arial, sans-serif; padding: 5px 10px; border: 1px solid #9a9a9a; border-radius: 4px; background: linear-gradient(#fdfdfd,#e4e4e4); cursor: pointer; }
+  .menu button:hover { background: linear-gradient(#fff,#efefef); }
+  .menu button:active { background: #dcdcdc; }
+  .menu #st { margin-left: auto; font-size: 12px; color: #555; }
+  .split { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  textarea#code { flex: 1; min-height: 140px; border: 0; border-bottom: 1px solid var(--line); outline: none; resize: none; padding: 10px 12px; background: var(--panel); color: #111; font: 13px/1.5 "Consolas", "Cascadia Mono", "Courier New", monospace; tab-size: 4; }
+  pre#shell { flex: 1; min-height: 120px; margin: 0; overflow: auto; padding: 10px 12px; background: #fff; color: #111; font: 13px/1.5 "Consolas", "Cascadia Mono", "Courier New", monospace; white-space: pre-wrap; word-break: break-word; }
+  pre#shell .p { color: #0b6cd4; }
+  pre#shell .e { color: #b40000; }
+  pre#shell .i { color: #2b7a2b; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <b>Python IDLE</b>
+    <a href="/">← на сайт Vanta Skins</a>
+    <span style="margin-left:auto;font-size:12px;opacity:.7">Python 3.12 · работает прямо в браузере (Pyodide)</span>
+  </div>
+  <div class="win">
+    <div class="title"><span>IDLE Shell 3.12.14 — Vanta Skins</span><span class="dots">— ▢ ✕</span></div>
+    <div class="menu">
+      <button id="run" title="F5">Run Module (F5)</button>
+      <button id="clear">Clear Shell</button>
+      <button id="reset">Restart</button>
+      <button id="save">Сохранить в браузер</button>
+      <span id="st">Загружаю Python…</span>
+    </div>
+    <div class="split">
+      <textarea id="code" spellcheck="false">print("Привет, Vanta Skins!")
+for i in range(5):
+    print(i, i * i)</textarea>
+      <pre id="shell"></pre>
+    </div>
+  </div>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+(function () {
+  var PYODIDE_INDEX = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
+  var codeEl = document.getElementById('code');
+  var shellEl = document.getElementById('shell');
+  var stEl = document.getElementById('st');
+  var pyodide = null, loading = null, running = false;
+
+  function write(text, cls) {
+    var span = document.createElement('span');
+    if (cls) span.className = cls;
+    span.textContent = text;
+    shellEl.appendChild(span);
+    shellEl.scrollTop = shellEl.scrollHeight;
+  }
+  function prompt() { write('>>> ', 'p'); }
+
+  function boot() {
+    if (pyodide) return Promise.resolve(pyodide);
+    if (loading) return loading;
+    stEl.textContent = 'Загружаю Python (первый раз ~10 МБ)…';
+    loading = loadPyodide({ indexURL: PYODIDE_INDEX }).then(function (py) {
+      pyodide = py;
+      py.setStdout({ batched: function (s) { write(s + '\n'); } });
+      py.setStderr({ batched: function (s) { write(s + '\n', 'e'); } });
+      stEl.textContent = 'Python готов';
+      return py;
+    }).catch(function (err) {
+      loading = null;
+      stEl.textContent = 'Python не загрузился';
+      write('Ошибка загрузки Python: ' + (err && err.message ? err.message : err) + '\n', 'e');
+      throw err;
+    });
+    return loading;
+  }
+
+  async function run() {
+    if (running) return;
+    running = true;
+    shellEl.textContent = '';
+    write('=== Run Module ===\n', 'i');
+    var src = codeEl.value;
+    try {
+      var py = await boot();
+      prompt();
+      write(src.split('\n')[0] + (src.indexOf('\n') >= 0 ? ' ...' : '') + '\n', 'i');
+      await py.runPythonAsync(src);
+      write('\n=== готова ===\n', 'i');
+    } catch (err) {
+      var msg = String(err && err.message ? err.message : err);
+      write(msg + '\n', 'e');
+    } finally {
+      running = false;
+    }
+  }
+
+  document.getElementById('run').addEventListener('click', run);
+  document.getElementById('clear').addEventListener('click', function () { shellEl.textContent = ''; });
+  document.getElementById('reset').addEventListener('click', async function () {
+    if (!pyodide) { shellEl.textContent = ''; return; }
+    stEl.textContent = 'Перезапуск…';
+    pyodide = null; loading = null;
+    shellEl.textContent = '';
+    await boot();
+  });
+  document.getElementById('save').addEventListener('click', function () {
+    try { localStorage.setItem('vanta-idle-code', codeEl.value); stEl.textContent = 'Код сохранён в браузере'; }
+    catch (err) { stEl.textContent = 'Не сохранилось'; }
+  });
+  codeEl.addEventListener('keydown', function (e) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      var s = codeEl.selectionStart, en = codeEl.selectionEnd;
+      codeEl.value = codeEl.value.slice(0, s) + '    ' + codeEl.value.slice(en);
+      codeEl.selectionStart = codeEl.selectionEnd = s + 4;
+    }
+    if (e.key === 'F5' || (e.ctrlKey && e.key === 'Enter')) { e.preventDefault(); run(); }
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'F5') { e.preventDefault(); run(); } });
+  try {
+    var saved = localStorage.getItem('vanta-idle-code');
+    if (saved) codeEl.value = saved;
+  } catch (err) { /* ignore */ }
+  prompt();
+  write('Python 3.12 (Pyodide) в браузере. Напиши код сверху и нажми F5.\n');
+  write('input() не поддерживается.\n');
+  boot().catch(function () {});
+})();
+</script>
+</body>
+</html>
