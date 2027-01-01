@@ -2095,6 +2095,7 @@ function mailConfigState() {
     provider: (cfg.provider || api.provider || 'brevo'),
     from: cfg.apiFrom || cfg.from || api.from || '',
     hasKey: !!api.key,
+    keyCount: (api.keys || []).length,
     keyMask: maskSecret(api.key),
     source: cfg.apiKey || cfg.host || cfg.pass ? 'site' : (api.key || process.env.VANTA_SMTP_HOST ? 'env' : 'none'),
     notifyEmail: ADMIN_NOTIFY_TO,

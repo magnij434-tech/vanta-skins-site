@@ -232,34 +232,49 @@ async function sendTelegramCode(cfg, dataDir, to, code, purpose, chatOverride) {
 // HTTPS-канал отправки почты: работает даже там, где SMTP-порты закрыты (Render free).
 // VANTA_MAIL_PROVIDER = resend | brevo, VANTA_MAIL_API_KEY = ключ, VANTA_MAIL_FROM = адрес отправителя.
 function mailApiConfig() {
-  const key = (process.env.VANTA_MAIL_API_KEY || '').trim();
+  const rawKey = (process.env.VANTA_MAIL_API_KEY || '').trim();
+  const keys = rawKey.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
   const provider = (process.env.VANTA_MAIL_PROVIDER || 'brevo').trim().toLowerCase();
   const from = (process.env.VANTA_MAIL_FROM || process.env.VANTA_ADMIN_NOTIFY_EMAIL || 'magnij434@gmail.com').trim();
   const fromEmail = extractAddress(from);
-  return { key, provider, from, fromEmail };
+  return { key: keys[0] || '', keys, provider, from, fromEmail };
 }
 
+// Отправка через HTTPS-API. Если ключей несколько (через запятую в VANTA_MAIL_API_KEY / mail.json),
+// пробуем по очереди, пока какой-нибудь не сработает: так дневные лимиты бесплатных аккаунтов складываются.
 async function sendHttpMail(cfg, to, subject, text) {
-  if (!cfg.key) throw new Error('нет VANTA_MAIL_API_KEY');
+  const keys = (cfg.keys && cfg.keys.length ? cfg.keys : (cfg.key ? [cfg.key] : []));
+  if (!keys.length) throw new Error('нет VANTA_MAIL_API_KEY');
   if (typeof fetch !== 'function') throw new Error('нужен Node 18+ (fetch)');
-  let res, body;
-  if (cfg.provider === 'brevo') {
-    res = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: { 'api-key': cfg.key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sender: { email: cfg.fromEmail, name: 'Vanta Skins' }, to: [{ email: to }], subject, textContent: text }),
-    });
-    body = await res.text();
-  } else {
-    res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + cfg.key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: cfg.from, to: [to], subject, text }),
-    });
-    body = await res.text();
+  let lastErr = null;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    try {
+      let res, body;
+      if (cfg.provider === 'brevo') {
+        res = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: { 'api-key': key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sender: { email: cfg.fromEmail, name: 'Vanta Skins' }, to: [{ email: to }], subject, textContent: text }),
+        });
+        body = await res.text();
+      } else {
+        res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: cfg.from, to: [to], subject, text }),
+        });
+        body = await res.text();
+      }
+      if (res.ok) return true;
+      lastErr = new Error((cfg.provider || 'brevo') + ' HTTP ' + res.status + ': ' + String(body || '').slice(0, 300));
+      console.error('[vanta-mail] key #' + (i + 1) + ' failed: ' + lastErr.message);
+    } catch (err) {
+      lastErr = err;
+      console.error('[vanta-mail] key #' + (i + 1) + ' error: ' + err.message);
+    }
   }
-  if (!res.ok) throw new Error((cfg.provider || 'resend') + ' HTTP ' + res.status + ': ' + String(body || '').slice(0, 300));
-  return true;
+  throw lastErr || new Error('почта не отправилась');
 }
 
 async function sendVerificationEmail(options) {
