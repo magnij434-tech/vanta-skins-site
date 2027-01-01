@@ -1834,8 +1834,25 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     o.headers = Object.assign({}, o.headers);
     if (token) o.headers.Authorization = 'Bearer ' + token;
     if (o.body && typeof o.body !== 'string') { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(o.body); }
-    let res;
-    try { res = await fetch(path, o); } catch (e) { return { ok: false, error: 'Нет связи с сервером.' }; }
+    let res = null, lastErr = null;
+    for (let attempt = 0; attempt < 3 && !res; attempt++) {
+      const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
+      try {
+        res = await fetch(path, ctrl ? Object.assign({}, o, { signal: ctrl.signal }) : o);
+      } catch (e) {
+        lastErr = e;
+        res = null;
+        if (attempt < 2) {
+          toast('Сервер просыпается, ждём…');
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      } finally { if (timer) clearTimeout(timer); }
+    }
+    if (!res) {
+      const why = lastErr && lastErr.name === 'AbortError' ? 'сервер слишком долго не отвечал' : (lastErr && lastErr.message ? lastErr.message : 'сеть недоступна');
+      return { ok: false, error: 'Нет связи с сервером (' + why + '). Обнови страницу и попробуй снова.', _status: 0 };
+    }
     let payload = {};
     try { payload = await res.json(); } catch (e) { payload = {}; }
     if (res.status === 401 && path !== '/api/admin/login') {
