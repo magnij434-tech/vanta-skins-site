@@ -89,8 +89,17 @@ dialog#auth{width:min(460px,100% - 32px);position:fixed;max-height:calc(100vh - 
 <button type="button" class="btn ghost" id="openAuth">Войти / Регистрация</button>
 </div>
 </div>
-<p class="mut dl-note" id="dlRun">Как запустить скрипт: нужен <b>Python</b>. Если его нет — поставь с <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">python.org</a> (в установщике отметь «Add python.exe to PATH»). Вместе с Python ставится <b>IDLE</b> — он появляется в меню «Пуск» как «IDLE (Python 3.x)». Открыть скрипт в IDLE: правый клик по файлу → <b>Edit with IDLE</b> → клавиша <b>F5</b>. Либо без IDLE: в папке с файлом Shift + правый клик → «Открыть окно PowerShell» → <span class="mono">python имя_файла.py</span>.</p>
-<p class="mut dl-note" id="dlNote">Выбери, что скачать: <b>установщик</b> (VantaSetup.exe) или <b>Python-скрипт</b> — загрузчик с кнопкой «ИНЖЕКТ». Оба варианта доступны только аккаунту с активной подпиской Vanta Skins; сервер проверяет подписку при каждой загрузке. Скрипт собирается персонально под твой аккаунт: он зашифрован, каждый раз с новым ключом и именем файла — чужой копией воспользоваться нельзя, а по утечке видно, чей аккаунт её выдал.</p>
+<div class="dl-note" id="dlRun" style="border:1px solid #2c2f45;border-radius:14px;padding:14px 16px;margin:14px 0;background:rgba(124,92,255,.07)">
+<p style="margin:0 0 6px;font-weight:700">Запуск через Python IDLE (это и есть «подключение по Python»)</p>
+<ol style="margin:0 0 8px;padding-left:20px;line-height:1.55">
+<li>Нужен <b>Python</b>. Если его нет — поставь с <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">python.org</a>, в установщике отметь «Add python.exe to PATH». Вместе с Python ставится <b>IDLE</b>.</li>
+<li>Скачай кнопкой <b>«Скачать скрипт»</b> — это персональный файл <span class="mono">vanta_skins.py</span>, привязанный к твоему аккаунту.</li>
+<li>Открой его в IDLE: правый клик по файлу → <b>Edit with IDLE</b> → меню <b>Run → Run Module</b> или клавиша <b>F5</b>.</li>
+<li>В окне загрузчика войди тем же аккаунтом, активируй ключ (если ещё не активирован) и нажми <b>«ИНЖЕКТ»</b> — скрипт сам скачает мод и запустит Minecraft.</li>
+</ol>
+<p class="mut" style="margin:0">Без IDLE то же самое: Shift + правый клик в папке с файлом → «Открыть окно PowerShell» → <span class="mono">python vanta_skins.py</span>.</p>
+</div>
+<p class="mut dl-note" id="dlNote">Выбери, что скачать: <b>установщик</b> (VantaSetup.exe) или <b>Python-скрипт</b> — загрузчик с кнопкой «ИНЖЕКТ». Оба варианта доступны только аккаунту с активной подпиской Vanta Skins; сервер проверяет подписку при каждой загрузке. Скрипт собирается персонально под твой аккаунт: он зашифрован, каждый раз с новым ключом и именем файла — чужой копией воспользоваться нельзя, а по утечке видно, чей аккаунт её выдал. Ссылки на скачивание одноразовые (живут 10 минут и привязаны к аккаунту), а мод лежит в папке mods только пока идёт игра — лаунчер кладёт его перед запуском и убирает сразу после выхода.</p>
 </div>
 </section>
 <section>

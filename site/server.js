@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { Readable } = require('stream');
 const { sendVerificationEmail, sendNoticeEmail } = require('./mailer');
 
 const ROOT = __dirname;
@@ -1480,18 +1481,13 @@ function handleDownload(req, res, which) {
   const filePath = which === 'setup' ? SETUP_PATH : LAUNCHER_PATH;
   const fileName = which === 'setup' ? 'VantaSetup.exe' : 'VantaLauncher.exe';
   audit(req, 'download-' + which, { email: maskEmail(user.email), file: fileName });
-  // Большие файлы (лаунчер/установщик ~180 МБ) на хостинге отдаём ссылкой на GitHub Releases.
-  const remote = (which === 'setup' ? process.env.VANTA_SETUP_URL : process.env.VANTA_LAUNCHER_URL) || '';
+  // Наружу отдаём не постоянную ссылку на GitHub, а одноразовую ссылку нашего сервера:
+  // живёт 10 минут, привязана к аккаунту и ещё раз проверяет подписку при выдаче файла.
+  const link = makeDownloadLink(req, which, user.email);
   const wantsJson = /[?&](?:format=json|json=1)/.test(req.url || '');
-  if (remote.trim()) {
-    if (wantsJson) return sendJson(res, 200, { ok: true, url: remote.trim(), fileName });
-    res.writeHead(302, { Location: remote.trim(), 'Cache-Control': 'no-store' });
-    res.end();
-    return;
-  }
-  if (!streamFile(res, filePath, fileName)) {
-    sendJson(res, 503, { ok: false, error: 'Файл лаунчера ещё не собран на сервере.' });
-  }
+  if (wantsJson) return sendJson(res, 200, { ok: true, url: link, fileName });
+  res.writeHead(302, { Location: link, 'Cache-Control': 'no-store' });
+  res.end();
 }
 
 // Мод Vanta Skins (jar) для лаунчера/загрузчика на Python: только активная подписка.
@@ -1510,14 +1506,78 @@ function handleSkinsJar(req, res) {
     });
   }
   audit(req, 'download-mod', { email: maskEmail(user.email), file: SKINS_JAR_NAME });
-  const jarRemote = (process.env.VANTA_SKINS_URL || '').trim();
-  if (jarRemote) {
-    res.writeHead(302, { Location: jarRemote, 'Cache-Control': 'no-store' });
-    res.end();
-    return;
+  const link = makeDownloadLink(req, 'jar', user.email);
+  res.writeHead(302, { Location: link, 'Cache-Control': 'no-store' });
+  res.end();
+}
+
+// ---------- одноразовые ссылки на скачивание лаунчера/мода ----------
+const downloadTickets = new Map();
+const DOWNLOAD_TICKET_TTL_MS = 10 * 60 * 1000;
+const DOWNLOAD_FILES = {
+  setup: { name: 'VantaSetup.exe', env: 'VANTA_SETUP_URL', file: SETUP_PATH },
+  launcher: { name: 'VantaLauncher.exe', env: 'VANTA_LAUNCHER_URL', file: LAUNCHER_PATH },
+  jar: { name: SKINS_JAR_NAME, env: 'VANTA_SKINS_URL', file: SKINS_JAR_PATH },
+};
+
+// Ссылка привязана к аккаунту и одноразовая: скопировать её и раздать нельзя.
+function makeDownloadLink(req, kind, email) {
+  const now = Date.now();
+  for (const [k, v] of downloadTickets) if (v.exp < now) downloadTickets.delete(k);
+  const id = crypto.randomBytes(18).toString('base64url');
+  downloadTickets.set(id, { kind, email, exp: now + DOWNLOAD_TICKET_TTL_MS });
+  return publicUrlOf(req) + '/api/download/file?t=' + encodeURIComponent(id);
+}
+
+async function handleDownloadFile(req, res, url) {
+  const id = url.searchParams.get('t') || '';
+  const ticket = downloadTickets.get(id);
+  if (!ticket || ticket.exp < Date.now()) {
+    return sendJson(res, 410, {
+      ok: false, code: 'LINK_EXPIRED',
+      error: 'Ссылка на скачивание устарела. Нажми «Скачать» ещё раз.',
+    });
   }
-  if (!streamFile(res, SKINS_JAR_PATH, SKINS_JAR_NAME)) {
-    sendJson(res, 503, { ok: false, error: 'Файл мода ещё не собран на сервере.' });
+  // Одноразовая: повторно по этой же ссылке файл не отдаётся.
+  downloadTickets.delete(id);
+  const info = DOWNLOAD_FILES[ticket.kind];
+  if (!info) return sendJson(res, 404, { ok: false, error: 'Неизвестный файл.' });
+  const user = readAccounts().find((u) => u.email === ticket.email);
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Аккаунт не найден.' });
+  const ent = entitlementOf(user);
+  if (!ent.active) {
+    return sendJson(res, 402, {
+      ok: false, code: 'SUBSCRIPTION_REQUIRED',
+      error: 'Подписка Vanta Skins неактивна — скачивание недоступно.',
+    });
+  }
+  audit(req, 'download-' + ticket.kind, { email: maskEmail(user.email), file: info.name });
+  const remote = (process.env[info.env] || '').trim();
+  if (remote) {
+    try {
+      const upstream = await fetch(remote, { redirect: 'follow' });
+      if (!upstream.ok || !upstream.body) throw new Error('HTTP ' + upstream.status);
+      const headers = {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': 'attachment; filename="' + info.name + '"',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      };
+      const len = upstream.headers.get('content-length');
+      if (len) headers['Content-Length'] = len;
+      res.writeHead(200, headers);
+      Readable.fromWeb(upstream.body).pipe(res);
+      return;
+    } catch (err) {
+      console.error('[vanta-site] download proxy error:', err.message);
+      return sendJson(res, 502, {
+        ok: false,
+        error: 'Не удалось получить файл. Попробуй ещё раз через минуту.',
+      });
+    }
+  }
+  if (!streamFile(res, info.file, info.name)) {
+    sendJson(res, 503, { ok: false, error: 'Файл ещё не собран на сервере.' });
   }
 }
 
@@ -1948,6 +2008,7 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
       if (pathname === '/api/download/launcher' && method === 'GET') return handleDownload(req, res, 'launcher');
       if (pathname === '/api/download/setup' && method === 'GET') return handleDownload(req, res, 'setup');
       if (pathname === '/api/download/script' && method === 'GET') return handleDownloadScript(req, res);
+      if (pathname === '/api/download/file' && method === 'GET') return await handleDownloadFile(req, res, url);
       if (pathname === '/api/admin/login' && method === 'POST') return await handleAdminLogin(req, res);
       if (pathname === '/api/admin/admins' && method === 'POST') return await handleAdminAdmins(req, res);
       if (pathname === '/api/admin/overview' && method === 'GET') return handleAdminOverview(req, res);

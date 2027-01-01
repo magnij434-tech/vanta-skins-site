@@ -167,6 +167,24 @@ def mod_installed():
     return (MODS_DIR / MOD_FILE).is_file()
 
 
+def remove_mod_files():
+    """Убирает мод Vanta Skins из mods. true — что-то удалено."""
+    removed = False
+    if not MODS_DIR.is_dir():
+        return False
+    for old in MODS_DIR.glob(MOD_PREFIX + "*"):
+        if not old.is_file():
+            continue
+        if old.suffix not in (".jar", ".disabled", ".part"):
+            continue
+        try:
+            old.unlink()
+            removed = True
+        except OSError:
+            pass
+    return removed
+
+
 def saved_launcher_token():
     """Токен входа из лаунчера Vanta (settings.json) — чтобы не вводить пароль заново."""
     try:
@@ -389,6 +407,8 @@ def inject(site, token, log=print):
         raise RuntimeError("Нет активной подписки Vanta Skins. Оформи доступ или активируй ключ активации на сайте.")
     log("Подписка активна: %s" % (user.get("email") or ""))
 
+    if remove_mod_files():
+        log("Старый мод убран из mods.")
     download_mod(site, token, log)
 
     settings = {}
@@ -403,6 +423,29 @@ def inject(site, token, log=print):
     proc, log_path, version_id = launch_minecraft(player, memory, DEFAULT_MC, log)
     log("Minecraft запущен (PID %d), версия %s." % (proc.pid, version_id))
     log("Лог игры: %s" % log_path)
+
+    # Мод лежит в mods только пока идёт игра: после выхода сразу убираем его.
+    def _cleanup_after_exit():
+        try:
+            # Пока игра идёт — следим за подпиской: если она закончилась, мод убираем.
+            while proc.poll() is None:
+                time.sleep(90)
+                try:
+                    st, pl = me(site, token)
+                    u = (pl or {}).get("user") or pl or {}
+                    if st != 200 or not is_subscribed(u):
+                        remove_mod_files()
+                        log("Подписка Vanta Skins больше не активна — мод убран из mods. Перезапусти игру после продления.")
+                        break
+                except Exception:
+                    pass
+            proc.wait()
+        except Exception:
+            pass
+        remove_mod_files()
+
+    import threading
+    threading.Thread(target=_cleanup_after_exit, daemon=True).start()
     return proc
 
 
