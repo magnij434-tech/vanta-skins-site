@@ -135,16 +135,6 @@
 
     <div class="grid2">
       <div class="card">
-        <h2>Telegram-бот</h2>
-        <p class="mut" id="tgState" style="margin:0 0 10px">Проверяю…</p>
-        <div class="row">
-          <button class="btn ghost sm hidden" id="btnTgLink">Привязать Telegram</button>
-          <button class="btn ghost sm hidden" id="btnTgUnlink">Отвязать</button>
-        </div>
-        <div class="msg" id="tgMsg" style="word-break:break-word"></div>
-      </div>
-
-      <div class="card">
         <h2>Смена пароля</h2>
         <label>Текущий пароль</label>
         <input id="pwCur" type="password" autocomplete="current-password">
@@ -348,17 +338,6 @@
       return '<tr><td>' + fmt(l.at) + '</td><td>' + (l.client === 'launcher' ? 'лаунчер' : 'сайт') + '</td><td class="mono">' + esc(l.ip || '—') + '</td><td>' + esc(l.device || '—') + '</td></tr>';
     }).join('');
     $('loginsEmpty').classList.toggle('hidden', rows.length > 0);
-
-    var tg = u.telegram || {};
-    if (tg.linked){
-      $('tgState').textContent = 'Привязан' + (tg.username ? ' @' + tg.username : '') + (tg.linkedAt ? ' · ' + fmt(tg.linkedAt) : '') + '. Коды также приходят сюда.';
-    } else if (tg.botEnabled){
-      $('tgState').textContent = 'Не привязан. Привяжи — и коды будут дублироваться в Telegram.';
-    } else {
-      $('tgState').textContent = 'Бот не настроен на сервере (нет токена бота).';
-    }
-    $('btnTgLink').classList.toggle('hidden', !!tg.linked || !tg.botEnabled);
-    $('btnTgUnlink').classList.toggle('hidden', !tg.linked);
   }
 
   $('btnRedeem').addEventListener('click', async function(){
@@ -381,20 +360,6 @@
     if (r.token) { token = r.token; lsSet(TOKEN_KEY, token); }
     $('pwCur').value = ''; $('pwNew').value = '';
     msg('pwMsg', 'Пароль изменён.', true);
-  });
-
-  $('btnTgLink').addEventListener('click', async function(){
-    msg('tgMsg', 'Создаю ссылку…', true);
-    var r = await call('/api/telegram/link', 'POST', {});
-    if (!r.ok) return msg('tgMsg', r.error || 'Не удалось создать ссылку.', false);
-    msg('tgMsg', (r.instruction || '') + (r.url ? ' Ссылка открыта в новой вкладке.' : ''), true);
-    if (r.url) window.open(r.url, '_blank', 'noopener');
-    setTimeout(loadMe, 4000);
-  });
-  $('btnTgUnlink').addEventListener('click', async function(){
-    var r = await call('/api/telegram/unlink', 'POST', {});
-    if (!r.ok) return msg('tgMsg', r.error || 'Не удалось отвязать.', false);
-    user = r.user; msg('tgMsg', 'Чат отвязан.', true); render();
   });
 
   // ---------- админ ----------
