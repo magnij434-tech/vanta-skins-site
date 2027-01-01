@@ -108,12 +108,22 @@ const c=$('#snow'),x=c.getContext('2d');let W,H,P=[],vis=true;function size(){co
 if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListener('resize',size);new IntersectionObserver(e=>{const w=vis;vis=e[0].isIntersecting;if(vis&&!w)draw()}).observe(c);function draw(){if(!vis)return;x.clearRect(0,0,W,H);for(const p of P){p.y+=p.v;p.x+=p.v*.3;if(p.y>H)p.y=-4;if(p.x>W)p.x=-4;x.globalAlpha=p.a;x.fillStyle='#fff';x.beginPath();x.arc(p.x,p.y,p.r,0,7);x.fill()}requestAnimationFrame(draw)}draw()}</script><dialog id="auth" aria-labelledby="authTitle">
 <h2 id="authTitle">Аккаунт Vanta Skins</h2>
 <div id="authLoggedOut">
+<div id="authGoogleWrap" hidden style="margin:8px 0 12px">
+<div id="authGoogleBtn"></div>
+<p class="mut" style="font-size:12px;margin-top:6px">Вход через Google: аккаунт создаётся сразу, почта уже подтверждена.</p>
+</div>
 <div class="tabs" id="authTabs"><button type="button" class="tab on" data-authmode="login">Вход</button><button type="button" class="tab" data-authmode="register">Регистрация</button></div>
 <form id="authForm" novalidate>
 <div id="authCredentials">
 <label>Email<input id="authEmail" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
 <label id="authPasswordRow">Пароль<input id="authPassword" name="password" type="password" autocomplete="current-password" placeholder="Минимум 6 символов" required minlength="6"></label>
 <label id="authConfirmRow" hidden>Повтори пароль<input id="authConfirm" type="password" autocomplete="new-password"></label>
+<div id="authCaptchaRow" hidden>
+<p class="mut" style="margin:6px 0 2px;font-size:13px">Проверка от бота — реши пример:</p>
+<span id="authCaptchaImg" style="display:inline-block;margin-bottom:4px"></span>
+<label>Ответ<input id="authCaptcha" inputmode="numeric" autocomplete="off" placeholder="Ответ" maxlength="4"></label>
+<button type="button" class="btn ghost" id="authCaptchaRefresh">Другая картинка</button>
+</div>
 </div>
 <div id="authVerify" hidden>
 <p class="mut" id="authVerifyHint">Мы отправили код подтверждения на <b id="authVerifyEmail"></b>. Введи 6 цифр из письма.</p>
@@ -193,6 +203,18 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
   let mode = 'login';
   let phase = 'login';
   let pendingEmail = '';
+  let captchaId = '';
+  async function loadCaptcha() {
+    const box = q('authCaptchaImg');
+    if (!box) return;
+    box.innerHTML = '<span class="mut">Загружаю…</span>';
+    try {
+      const data = await api('/api/captcha');
+      if (data && data.ok && data.svg) { captchaId = data.id; box.innerHTML = data.svg; }
+      else { captchaId = ''; box.innerHTML = '<span class="mut">Капча недоступна</span>'; }
+    } catch (e) { captchaId = ''; box.innerHTML = '<span class="mut">Капча недоступна</span>'; }
+  }
+  if (q('authCaptchaRefresh')) q('authCaptchaRefresh').addEventListener('click', loadCaptcha);
   let lastFocusRefresh = 0;
 
   function saveToken(v) {
@@ -240,6 +262,8 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     q('authVerify').hidden = true;
     q('authPasswordRow').hidden = false;
     q('authConfirmRow').hidden = mode !== 'register';
+    q('authCaptchaRow').hidden = mode !== 'register';
+    if (mode === 'register') { q('authCaptcha').value = ''; loadCaptcha(); } else { captchaId = ''; }
     q('authSubmit').textContent = mode === 'register' ? 'Создать аккаунт' : 'Войти';
     q('authPassword').autocomplete = mode === 'register' ? 'new-password' : 'current-password';
     q('authConfirm').value = '';
@@ -370,7 +394,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     setError('');
     let res;
     try {
-      res = await fetch(BASE + endpoint, { headers: { Authorization: 'Bearer ' + token } });
+      res = await fetch(BASE + endpoint + '?format=json', { headers: { Authorization: 'Bearer ' + token } });
     } catch (e) {
       q('dlStatus').textContent = 'Нет связи с сервером. Попробуй позже.';
       setMode('login'); setError('Нет связи с сервером.'); openDialog();
@@ -386,6 +410,23 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (e) {}
       q('dlStatus').textContent = msg;
       return;
+    }
+    const ctype = res.headers.get('Content-Type') || '';
+    if (ctype.indexOf('application/json') === 0) {
+      const j = await res.json();
+      if (j && j.url) {
+        const a0 = document.createElement('a');
+        a0.href = j.url;
+        a0.download = j.fileName || (isScript ? 'vanta_skins.py' : 'VantaSetup.exe');
+        a0.target = '_blank'; a0.rel = 'noopener';
+        document.body.appendChild(a0); a0.click(); a0.remove();
+        const st0 = q('dlStatus');
+        st0.textContent = isScript
+          ? 'Загрузка персонального скрипта началась.'
+          : 'Загрузка VantaSetup.exe началась. Запусти установщик, затем войди в лаунчере этим же аккаунтом — подписка уже активна.';
+        st0.classList.add('auth-ok');
+        return;
+      }
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -563,13 +604,20 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     if (emailBadMsg) { setError(emailBadMsg); return; }
     if (password.length < 6) { setError('Пароль должен быть не короче 6 символов.'); return; }
     if (mode === 'register' && password !== q('authConfirm').value) { setError('Пароли не совпадают.'); return; }
+    let captchaAnswer = '';
+    if (mode === 'register') {
+      captchaAnswer = q('authCaptcha').value.trim();
+      if (!captchaId) { setError('Капча не загрузилась — нажми «Другая картинка».'); return; }
+      if (!captchaAnswer) { setError('Введи ответ с картинки (проверка от бота).'); return; }
+    }
     const btn = q('authSubmit');
     btn.disabled = true;
     const data = await api(mode === 'register' ? '/api/register' : '/api/login', {
       method: 'POST',
-      body: JSON.stringify({ email: email, password: password, client: 'site' })
+      body: JSON.stringify({ email: email, password: password, client: 'site', captchaId: captchaId, captchaAnswer: captchaAnswer })
     });
     btn.disabled = false;
+    if (mode === 'register' && !data.ok) { q('authCaptcha').value = ''; loadCaptcha(); }
     if (mode === 'register') {
       if (data.ok && data.verificationRequired) {
         q('authPassword').value = '';
@@ -734,6 +782,46 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     lastFocusRefresh = now;
     refresh(true);
   });
+
+  let googleClientId = '';
+  function googleLoginDone(data) {
+    if (!data || !data.ok || !data.token) { setError((data && data.error) || 'Не удалось войти через Google.'); return; }
+    saveToken(data.token);
+    user = data.user;
+    setError(''); setNote(''); setSubMessage('');
+    render();
+    if (typeof window.vantaProfileOpen === 'function') {
+      try { auth.close(); } catch (e) {}
+      window.vantaProfileOpen();
+    }
+  }
+  async function onGoogleCredential(resp) {
+    setError(''); setNote('');
+    let data = null;
+    try { data = await api('/api/auth/google', { method: 'POST', body: JSON.stringify({ credential: resp && resp.credential, client: 'site' }) }); }
+    catch (e) { data = null; }
+    googleLoginDone(data);
+  }
+  function initGoogle() {
+    const wrap = q('authGoogleWrap');
+    if (wrap) wrap.hidden = false;
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.defer = true;
+    s.onload = () => {
+      try {
+        window.google.accounts.id.initialize({ client_id: googleClientId, callback: onGoogleCredential });
+        window.google.accounts.id.renderButton(q('authGoogleBtn'), { theme: 'outline', size: 'large', text: 'continue_with', width: 300 });
+      } catch (e) {}
+    };
+    document.head.appendChild(s);
+  }
+  (async () => {
+    try {
+      const cfg = await api('/api/config');
+      googleClientId = (cfg && cfg.googleClientId) || '';
+      if (googleClientId) initGoogle();
+    } catch (e) {}
+  })();
 
   render();
   refresh(true);

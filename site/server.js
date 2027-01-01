@@ -893,12 +893,50 @@ function streamFile(res, filePath, downloadName) {
   return true;
 }
 
+// ---------- капча (простая арифметическая картинка) ----------
+const captchaStore = new Map();
+function rndInt(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+function makeCaptcha() {
+  const now = Date.now();
+  for (const [k, v] of captchaStore) if (v.exp < now) captchaStore.delete(k);
+  const a = rndInt(1, 9), b = rndInt(1, 9);
+  const mul = Math.random() < 0.5;
+  const answer = mul ? a * b : a + b;
+  const text = a + (mul ? ' × ' : ' + ') + b + ' = ?';
+  const id = crypto.randomBytes(16).toString('hex');
+  captchaStore.set(id, { answer: String(answer), exp: now + 10 * 60 * 1000 });
+  let noise = '';
+  for (let i = 0; i < 7; i++) {
+    noise += '<line x1="' + rndInt(0, 220) + '" y1="' + rndInt(0, 64) + '" x2="' + rndInt(0, 220) + '" y2="' + rndInt(0, 64) +
+      '" stroke="rgba(' + rndInt(90, 170) + ',' + rndInt(120, 200) + ',' + rndInt(160, 240) + ',0.35)" stroke-width="' + rndInt(1, 2) + '"/>';
+  }
+  for (let i = 0; i < 10; i++) {
+    noise += '<circle cx="' + rndInt(0, 220) + '" cy="' + rndInt(0, 64) + '" r="' + rndInt(1, 3) +
+      '" fill="rgba(' + rndInt(120, 220) + ',' + rndInt(120, 220) + ',' + rndInt(120, 220) + ',0.35)"/>';
+  }
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="64" viewBox="0 0 220 64" role="img" aria-label="Капча">' +
+    '<rect width="220" height="64" rx="10" fill="#0f1524"/>' + noise +
+    '<text x="110" y="43" text-anchor="middle" font-family="Consolas,monospace" font-size="27" font-weight="700" fill="#7ce7c6" letter-spacing="3" transform="rotate(-3 110 32)">' + text + '</text></svg>';
+  return { id, svg };
+}
+function checkCaptcha(id, answer) {
+  if (!id) return false;
+  const key = String(id);
+  const it = captchaStore.get(key);
+  captchaStore.delete(key);
+  if (!it || it.exp < Date.now()) return false;
+  return String(answer == null ? '' : answer).trim() === it.answer;
+}
+
 // ---------- API handlers ----------
 async function handleRegister(req, res) {
   let body;
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
+  if (!checkCaptcha(body.captchaId, body.captchaAnswer)) {
+    return sendJson(res, 400, { ok: false, code: 'CAPTCHA', error: 'Капча введена неверно. Обнови картинку и попробуй ещё раз.' });
+  }
   const emailBad = emailProblem(email);
   if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
   if (password.length < 6 || password.length > 200) return sendJson(res, 400, { ok: false, error: 'Пароль должен быть от 6 до 200 символов.' });
@@ -1083,6 +1121,70 @@ async function handleLogin(req, res) {
   console.log('[vanta-site] login:', maskEmail(user.email), body.client === 'launcher' ? '(launcher linked)' : '');
   audit(req, 'login', { email: maskEmail(user.email), client: body.client === 'launcher' ? 'launcher' : 'web' });
   sendJson(res, 200, { ok: true, token: signed.token, expiresAt: signed.expiresAt, user: publicUser(user) });
+}
+
+// ---------- вход через Google (Google Identity Services, ID token) ----------
+async function handleGoogleAuth(req, res) {
+  let body;
+  try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
+  const clientId = (process.env.VANTA_GOOGLE_CLIENT_ID || '').trim();
+  if (!clientId) return sendJson(res, 503, { ok: false, code: 'GOOGLE_NOT_CONFIGURED', error: 'Вход через Google пока не настроен.' });
+  const credential = String(body.credential || '').trim();
+  if (!credential) return sendJson(res, 400, { ok: false, error: 'Google не прислал данные входа.' });
+  let info = null;
+  try {
+    const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential));
+    if (r.ok) info = await r.json();
+  } catch (err) { info = null; }
+  if (!info) return sendJson(res, 401, { ok: false, error: 'Не удалось проверить вход через Google.' });
+  if (String(info.aud || '') !== clientId) return sendJson(res, 401, { ok: false, error: 'Вход через Google не для этого сайта.' });
+  if (!(info.email_verified === true || info.email_verified === 'true')) {
+    return sendJson(res, 403, { ok: false, error: 'Почта Google не подтверждена.' });
+  }
+  const email = normalizeEmail(info.email);
+  if (!validEmail(email) || emailProblem(email)) return sendJson(res, 400, { ok: false, error: 'Google не передал корректную почту.' });
+
+  const accounts = readAccounts();
+  let user = accounts.find((u) => u.email === email);
+  let created = false;
+  if (!user) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    user = {
+      id: newId(),
+      email,
+      salt,
+      passHash: hashPassword(crypto.randomBytes(32).toString('hex'), salt),
+      plan: 'free',
+      emailVerified: true,
+      emailVerifiedAt: nowIso(),
+      createdAt: nowIso(),
+      lastLoginAt: null,
+      launcherLinkedAt: null,
+      launcherDevice: null,
+      subscription: { active: false, expiresAt: null, lifetime: false, source: null, activatedAt: null },
+      tokenEpoch: newTokenEpoch(),
+      googleSub: String(info.sub || ''),
+    };
+    accounts.push(user);
+    created = true;
+  } else {
+    if (!user.emailVerified) { user.emailVerified = true; user.emailVerifiedAt = nowIso(); }
+    if (info.sub) user.googleSub = String(info.sub);
+  }
+  recordLogin(req, user, body);
+  const loginEntry = user.logins[0];
+  linkLauncher(user, body);
+  writeAccounts(accounts);
+  const signed = signToken(user);
+  if (created) {
+    console.log('[vanta-site] google register:', maskEmail(user.email));
+    audit(req, 'google-register', { email: maskEmail(user.email) });
+  } else {
+    notifyAdminLogin(user, loginEntry);
+  }
+  console.log('[vanta-site] google login:', maskEmail(user.email));
+  audit(req, 'google-login', { email: maskEmail(user.email) });
+  sendJson(res, 200, { ok: true, token: signed.token, expiresAt: signed.expiresAt, user: publicUser(user), created });
 }
 
 // ---------- привязка новой почты и смена пароля (для вошедших) ----------
@@ -1389,7 +1491,9 @@ function handleDownload(req, res, which) {
   audit(req, 'download-' + which, { email: maskEmail(user.email), file: fileName });
   // Большие файлы (лаунчер/установщик ~180 МБ) на хостинге отдаём ссылкой на GitHub Releases.
   const remote = (which === 'setup' ? process.env.VANTA_SETUP_URL : process.env.VANTA_LAUNCHER_URL) || '';
+  const wantsJson = /[?&](?:format=json|json=1)/.test(req.url || '');
   if (remote.trim()) {
+    if (wantsJson) return sendJson(res, 200, { ok: true, url: remote.trim(), fileName });
     res.writeHead(302, { Location: remote.trim(), 'Cache-Control': 'no-store' });
     res.end();
     return;
@@ -1819,6 +1923,14 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/health' && method === 'GET') {
         return sendJson(res, 200, { ok: true, service: 'vanta-skins-site', time: nowIso(), emailMode: (process.env.VANTA_SMTP_HOST || '').trim() ? 'smtp' : 'dev' });
       }
+      if (pathname === '/api/captcha' && method === 'GET') {
+        const c = makeCaptcha();
+        return sendJson(res, 200, { ok: true, id: c.id, svg: c.svg });
+      }
+      if (pathname === '/api/config' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, googleClientId: (process.env.VANTA_GOOGLE_CLIENT_ID || '').trim() });
+      }
+      if (pathname === '/api/auth/google' && method === 'POST') return await handleGoogleAuth(req, res);
       if (pathname === '/api/register' && method === 'POST') return await handleRegister(req, res);
       if (pathname === '/api/verify-email' && method === 'POST') return await handleVerifyEmail(req, res);
       if (pathname === '/api/resend-code' && method === 'POST') return await handleResendCode(req, res);
