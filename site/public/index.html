@@ -200,6 +200,17 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
   let token = '';
   try { token = localStorage.getItem('vanta_token') || ''; } catch (e) { token = ''; }
   let user = null;
+  try {
+    const cachedUser = JSON.parse(localStorage.getItem('vanta_user') || 'null');
+    if (cachedUser && cachedUser.email) user = cachedUser;
+  } catch (e) {}
+  function saveUser(u) {
+    user = u || null;
+    try {
+      if (user) localStorage.setItem('vanta_user', JSON.stringify(user));
+      else localStorage.removeItem('vanta_user');
+    } catch (e) {}
+  }
   let mode = 'login';
   let phase = 'login';
   let pendingEmail = '';
@@ -366,11 +377,18 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     }
   }
   async function refresh(silent) {
-    if (!token) { user = null; render(); return; }
-    const data = await api('/api/me');
-    if (data && data.ok && data.user) { user = data.user; }
+    if (!token) { saveUser(null); render(); return; }
+    let data = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      data = await api('/api/me');
+      if (data && data.ok && data.user) break;
+      if (data && data._status === 401) break;
+      // Сервер просыпается после деплоя/сна Render — ждём и пробуем ещё раз, токен не трогаем.
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    }
+    if (data && data.ok && data.user) { saveUser(data.user); }
     else if (data && data._status === 401) {
-      saveToken(''); user = null;
+      saveToken(''); saveUser(null);
       if (!silent) setError('Сессия истекла — войди снова.');
     }
     render();
@@ -401,7 +419,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       return;
     }
     if (res.status === 401) {
-      saveToken(''); user = null; render();
+      saveToken(''); saveUser(null); render();
       setMode('login'); setError('Сессия истекла — войди снова.'); openDialog();
       return;
     }
@@ -468,7 +486,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       return;
     }
     saveToken(data.token);
-    user = data.user;
+    saveUser(data.user);
     q('authCode').value = '';
     pendingEmail = '';
     setError(''); setNote('');
@@ -567,7 +585,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     btn.disabled = false;
     if (!data.ok) { setAcctMsg('acctEmailMsg', data.error || 'Не удалось подтвердить почту.', true); return; }
     if (data.token) saveToken(data.token);
-    if (data.user) user = data.user;
+    if (data.user) saveUser(data.user);
     q('acctEmailCode').value = '';
     q('acctNewEmail').value = '';
     q('acctEmailBox').hidden = true;
@@ -588,7 +606,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     btn.disabled = false;
     if (!data.ok) { setAcctMsg('acctPassMsg', data.error || 'Не удалось сменить пароль.', true); return; }
     if (data.token) saveToken(data.token);
-    if (data.user) user = data.user;
+    if (data.user) saveUser(data.user);
     q('acctPassCurrent').value = '';
     q('acctPassNew').value = '';
     q('acctPassBox').hidden = true;
@@ -647,7 +665,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     }
     if (data.token) {
       saveToken(data.token);
-      user = data.user;
+      saveUser(data.user);
       q('authPassword').value = '';
       q('authConfirm').value = '';
       setError(''); setNote(''); setSubMessage('');
@@ -685,7 +703,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     const data = await api('/api/redeem', { method: 'POST', body: JSON.stringify({ key: key }) });
     btn.disabled = false;
     if (!data.ok) { setSubMessage(data.error || 'Не удалось активировать ключ.', true); return; }
-    user = data.user;
+    saveUser(data.user);
     q('authKey').value = '';
     setSubMessage('Ключ активирован — подписка Vanta Skins активна.', false);
     render();
@@ -709,7 +727,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
   async function logout() {
     const t = token;
     saveToken('');
-    user = null;
+    saveUser(null);
     setSubMessage('');
     setAcctMsg('acctEmailMsg', '', false);
     setAcctMsg('acctPassMsg', '', false);
@@ -787,7 +805,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
   function googleLoginDone(data) {
     if (!data || !data.ok || !data.token) { setError((data && data.error) || 'Не удалось войти через Google.'); return; }
     saveToken(data.token);
-    user = data.user;
+    saveUser(data.user);
     setError(''); setNote(''); setSubMessage('');
     render();
     if (typeof window.vantaProfileOpen === 'function') {
@@ -1048,8 +1066,9 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     else if (!admin && token) headers.Authorization = 'Bearer ' + token;
     var res;
     try { res = await fetch(base + path, { method: method || 'GET', headers: headers, body: body ? JSON.stringify(body) : undefined }); }
-    catch (e) { return { ok: false, error: 'Сервер недоступен.' }; }
-    try { return await res.json(); } catch (e) { return { ok: false, error: 'Неверный ответ сервера.' }; }
+    catch (e) { return { ok: false, error: 'Сервер недоступен.', _status: 0 }; }
+    try { var j = await res.json(); j._status = res.status; return j; }
+    catch (e) { return { ok: false, error: 'Неверный ответ сервера.', _status: res.status }; }
   }
   function msg(id, text, ok) {
     var el = $(id); if (!el) return;
@@ -1114,8 +1133,15 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       tryAdminOverview();
       return;
     }
-    var r = await call('/api/me', 'GET');
+    var r = null;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      r = await call('/api/me', 'GET');
+      if (r && r.ok) break;
+      if (r && r._status === 401) break;
+      await new Promise(function (res) { setTimeout(res, 1500 * (attempt + 1)); });
+    }
     if (!r || !r.ok) {
+      // Не сбрасываем вход из-за медленного ответа: показываем, что войти нужно только при 401.
       user = null;
       $('vpNeedLogin').hidden = false;
       $('vpBody').hidden = true;
