@@ -7,8 +7,9 @@ Vanta Skins — Python-загрузчик (лоадер) для мода Vanta S
   1. Входишь своим аккаунтом Vanta Skins (та же почта и пароль, что на сайте).
   2. Нажимаешь «Инжект».
   3. Загрузчик проверяет подписку на сайте, скачивает мод (только для
-     активной подписки), кладёт его в папку mods и запускает Minecraft
-     с Fabric — в игре появляются HUD, GUI и весь функционал мода.
+     активной подписки) во временную папку со случайным именем, подключает
+     его и запускает Minecraft с Fabric — в игре появляются HUD, GUI и весь
+     функционал мода. В папку mods мод не попадает, после выхода стирается.
 
 Запуск:   python vanta_loader.py
 CLI:      python vanta_loader.py --cli --email you@mail.ru --password secret
@@ -34,6 +35,8 @@ DEFAULT_SITE = os.environ.get("VANTA_SITE_URL", "https://vanta-profile-wayoo-s-t
 APP_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "Vanta"
 GAME_DIR = APP_DIR / "game"
 MODS_DIR = GAME_DIR / "mods"
+# Приватная папка: мод живёт здесь только пока идёт игра и в mods не попадает.
+VAULT_DIR = Path(os.environ.get("LOCALAPPDATA") or APP_DIR) / "Vanta" / "vault"
 VERSIONS_DIR = GAME_DIR / "versions"
 LIBRARIES_DIR = GAME_DIR / "libraries"
 ASSETS_DIR = GAME_DIR / "assets"
@@ -103,16 +106,18 @@ def is_subscribed(user):
 
 
 # --------------------------------------------------------------------------
-# Мод: скачивание с сайта и установка в mods
+# Мод: скачивание с сайта во временную папку (в mods не кладём)
 # --------------------------------------------------------------------------
 
 def download_mod(site, token, log):
-    """Качает мод у сайта (нужна активная подписка) в папку mods.
-    Возвращает путь к файлу или бросает RuntimeError с понятным текстом."""
-    MODS_DIR.mkdir(parents=True, exist_ok=True)
+    """Качает мод у сайта (нужна активная подписка) в приватную папку со случайным именем.
+    Возвращает путь к файлу — он подключается к Fabric через -Dfabric.addMods."""
+    folder = VAULT_DIR / os.urandom(8).hex()
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / (os.urandom(8).hex() + ".jar")
     url = site.rstrip("/") + "/api/vanta-skins/jar"
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
-    part = MODS_DIR / (MOD_FILE + ".part")
+    part = target.with_suffix(".part")
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             total = int(resp.headers.get("Content-Length") or 0)
@@ -148,30 +153,55 @@ def download_mod(site, token, log):
             pass
         raise RuntimeError("Не удалось скачать мод: %s" % err)
 
-    target = MODS_DIR / MOD_FILE
-    for old in MODS_DIR.glob(MOD_PREFIX + "*"):
-        if old.name == MOD_FILE or not old.is_file():
-            continue
-        if old.suffix not in (".jar", ".disabled"):
-            continue
-        try:
-            old.unlink()
-        except OSError:
-            pass
     os.replace(part, target)
-    log("Мод установлен: %s (%.1f МБ)" % (target, target.stat().st_size / 1048576.0))
+    log("Мод готов: %.1f МБ — подключается на время игры, в mods его нет." % (target.stat().st_size / 1048576.0))
     return target
 
 
 def mod_installed():
-    return (MODS_DIR / MOD_FILE).is_file()
+    return any(VAULT_DIR.rglob("*.jar")) if VAULT_DIR.is_dir() else False
+
+
+def _shred(path):
+    """Затирает файл случайными байтами и удаляет."""
+    try:
+        size = path.stat().st_size
+        with open(path, "r+b") as fh:
+            left = size
+            while left > 0:
+                chunk = os.urandom(min(65536, left))
+                fh.write(chunk)
+                left -= len(chunk)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        pass
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 def remove_mod_files():
-    """Убирает мод Vanta Skins из mods. true — что-то удалено."""
+    """Убирает распакованный мод (с затиранием) и остатки в mods. True — что-то удалено."""
     removed = False
+    if VAULT_DIR.is_dir():
+        for f in list(VAULT_DIR.rglob("*")):
+            if f.is_file():
+                _shred(f)
+                removed = True
+        for d in sorted(VAULT_DIR.rglob("*"), reverse=True):
+            if d.is_dir():
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
+        try:
+            VAULT_DIR.rmdir()
+        except OSError:
+            pass
     if not MODS_DIR.is_dir():
-        return False
+        return removed
     for old in MODS_DIR.glob(MOD_PREFIX + "*"):
         if not old.is_file():
             continue
@@ -297,7 +327,7 @@ def _libraries(bundle, bundles):
     return classpath
 
 
-def launch_minecraft(player_name=None, memory_mb=None, mc=DEFAULT_MC, log=print):
+def launch_minecraft(player_name=None, memory_mb=None, mc=DEFAULT_MC, log=print, mod_jar=None):
     """Запускает Fabric-версию с уже установленным модом. Возвращает Popen."""
     version_id = find_fabric_version(mc)
     if not version_id:
@@ -361,6 +391,9 @@ def launch_minecraft(player_name=None, memory_mb=None, mc=DEFAULT_MC, log=print)
     if log_config:
         args.append("-Dlog4j.configurationFile=" + log_config)
     args.append("-Dvanta.loader=python")
+    if mod_jar:
+        # Мод подключается из приватной временной папки, а не из mods.
+        args.append("-Dfabric.addMods=" + str(mod_jar))
     for b in bundles:
         args.extend(_collect_args(b, "jvm", values))
     main_class = version.get("mainClass") or (parent or {}).get("mainClass")
@@ -408,8 +441,8 @@ def inject(site, token, log=print):
     log("Подписка активна: %s" % (user.get("email") or ""))
 
     if remove_mod_files():
-        log("Старый мод убран из mods.")
-    download_mod(site, token, log)
+        log("Старый мод убран.")
+    mod_jar = download_mod(site, token, log)
 
     settings = {}
     if SETTINGS_FILE.is_file():
@@ -420,11 +453,11 @@ def inject(site, token, log=print):
     player = settings.get("PlayerName") or "Player"
     memory = settings.get("MemoryMb") or 4096
 
-    proc, log_path, version_id = launch_minecraft(player, memory, DEFAULT_MC, log)
+    proc, log_path, version_id = launch_minecraft(player, memory, DEFAULT_MC, log, mod_jar=mod_jar)
     log("Minecraft запущен (PID %d), версия %s." % (proc.pid, version_id))
     log("Лог игры: %s" % log_path)
 
-    # Мод лежит в mods только пока идёт игра: после выхода сразу убираем его.
+    # Мод лежит во временном файле только пока идёт игра: после выхода стираем его.
     def _cleanup_after_exit():
         try:
             # Пока игра идёт — следим за подпиской: если она закончилась, мод убираем.
@@ -435,7 +468,7 @@ def inject(site, token, log=print):
                     u = (pl or {}).get("user") or pl or {}
                     if st != 200 or not is_subscribed(u):
                         remove_mod_files()
-                        log("Подписка Vanta Skins больше не активна — мод убран из mods. Перезапусти игру после продления.")
+                        log("Подписка Vanta Skins больше не активна — мод убран. Перезапусти игру после продления.")
                         break
                 except Exception:
                     pass
@@ -643,7 +676,7 @@ def run_gui():
 
     log("Vanta Skins Loader готов. Сайт: %s" % DEFAULT_SITE)
     if mod_installed():
-        log("Мод уже лежит в папке mods: %s" % (MODS_DIR / MOD_FILE))
+        log("В кэше остался прошлый мод — он будет удалён перед запуском.")
 
     token, saved_email = saved_launcher_token()
     if token:
