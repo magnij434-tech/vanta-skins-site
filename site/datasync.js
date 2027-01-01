@@ -65,6 +65,7 @@ async function pull() {
       return { ok: false, status: res.status };
     }
     const list = await res.json();
+    console.log('[vanta-sync] ответ GitHub: ' + (Array.isArray(list) ? ('файлов ' + list.length + ' -> ' + list.map((x) => x && x.name).join(',')) : ('не массив: ' + JSON.stringify(list).slice(0, 200))));
     let n = 0;
     for (const it of Array.isArray(list) ? list : []) {
       if (!it || it.type !== 'file' || !NAMES.includes(it.name)) continue;
@@ -73,6 +74,7 @@ async function pull() {
         // Список файлов приходит без содержимого — берём его отдельно через blobs API.
         const rb = await gh('/repos/' + REPO + '/git/blobs/' + it.sha);
         if (rb.ok) { const jb = await rb.json(); b64 = jb.content; }
+        else console.error('[vanta-sync] blobs ' + it.name + ' HTTP ' + rb.status);
       }
       if (!b64) continue;
       const buf = Buffer.from(b64, 'base64');
