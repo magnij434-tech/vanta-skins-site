@@ -440,11 +440,65 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     el.classList.toggle('auth-err', !!isErr);
     el.classList.toggle('auth-note', !isErr);
   }
+  const MAIL_TLDS = ('com ru net org info io me co pro biz tv cc app dev xyz online site store shop tech cloud space ' +
+    'live life world email club team fun vip icu top eu de fr it es pl tr uk us ca su by kz ua uz kg ge az am md lt lv ' +
+    'ee fi se no dk nl be ch at cz sk hu ro bg gr pt ie is il ae sa eg za br mx ar cl pe in cn jp kr id my sg th vn ' +
+    'ph hk tw nz au').split(' ');
+  const MAIL_KNOWN = ('gmail.com googlemail.com yandex.ru yandex.com mail.ru bk.ru list.ru inbox.ru internet.ru rambler.ru ' +
+    'outlook.com hotmail.com live.com icloud.com me.com yahoo.com proton.me protonmail.com vk.com mail.com').split(' ');
+  const MAIL_NAMES = ('gmail googlemail yandex mail bk list inbox internet rambler outlook hotmail live icloud yahoo proton protonmail vk').split(' ');
+  function mailDist(a, b) {
+    const m = a.length, n = b.length;
+    let prev = [], cur = [];
+    for (let j = 0; j <= n; j++) prev[j] = j;
+    for (let i = 1; i <= m; i++) {
+      cur[0] = i;
+      for (let j = 1; j <= n; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      }
+      prev = cur.slice();
+    }
+    return prev[n];
+  }
+  function mailClosest(word, list, max) {
+    let best = null, bestD = max + 1;
+    for (let i = 0; i < list.length; i++) {
+      const d = mailDist(word, list[i]);
+      if (d < bestD) { bestD = d; best = list[i]; }
+    }
+    return bestD <= max ? best : null;
+  }
+  // Возвращает текст ошибки для почты с опечаткой, иначе пустую строку.
+  function emailProblem(email) {
+    const s = String(email || '').trim().toLowerCase();
+    const at = s.lastIndexOf('@');
+    const generic = 'Вы неправильно ввели почту — проверьте адрес.';
+    if (at < 1 || at === s.length - 1) return generic;
+    const name = s.slice(0, at), domain = s.slice(at + 1);
+    if (s.indexOf('.', at) < 0) {
+      const g0 = mailClosest(domain, MAIL_KNOWN, 2);
+      return g0 ? 'Вы неправильно ввели почту — возможно, вы имели в виду ' + name + '@' + g0 : generic;
+    }
+    const dot = domain.lastIndexOf('.');
+    const host = domain.slice(0, dot), tld = domain.slice(dot + 1);
+    if (MAIL_TLDS.indexOf(tld) < 0) {
+      const g = mailClosest(tld, MAIL_TLDS, 2) || 'com';
+      return 'Вы неправильно ввели почту — возможно, вы имели в виду ' + name + '@' + host + '.' + g;
+    }
+    if (MAIL_KNOWN.indexOf(domain) < 0) {
+      const g2 = mailClosest(host, MAIL_NAMES, 2);
+      if (g2 && g2 !== host) return 'Вы неправильно ввели почту — возможно, вы имели в виду ' + name + '@' + g2 + '.' + tld;
+    }
+    return '';
+  }
+
   async function acctSendEmailCode() {
     const newEmail = q('acctNewEmail').value.trim().toLowerCase();
     const pwd = q('acctEmailPassword').value;
     setAcctMsg('acctEmailMsg', '', false);
-    if (!newEmail || newEmail.indexOf('@') < 1 || newEmail.indexOf('.') < 0) { setAcctMsg('acctEmailMsg', 'Введи корректный новый email.', true); return; }
+    const newEmailBad = emailProblem(newEmail);
+    if (newEmailBad) { setAcctMsg('acctEmailMsg', newEmailBad, true); return; }
     if (!pwd) { setAcctMsg('acctEmailMsg', 'Введи текущий пароль.', true); return; }
     const btn = q('acctEmailSend');
     btn.disabled = true;
@@ -505,7 +559,8 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     const email = q('authEmail').value.trim();
     const password = q('authPassword').value;
     setError(''); setNote('');
-    if (!email || email.indexOf('@') < 1 || email.indexOf('.') < 0) { setError('Введи корректный email.'); return; }
+    const emailBadMsg = emailProblem(email);
+    if (emailBadMsg) { setError(emailBadMsg); return; }
     if (password.length < 6) { setError('Пароль должен быть не короче 6 символов.'); return; }
     if (mode === 'register' && password !== q('authConfirm').value) { setError('Пароли не совпадают.'); return; }
     const btn = q('authSubmit');

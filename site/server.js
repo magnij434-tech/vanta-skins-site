@@ -220,6 +220,67 @@ function clean(s, max) {
 function normalizeEmail(v) { return clean(v, 254).toLowerCase(); }
 function validEmail(email) { return email.length >= 5 && email.length <= 254 && EMAIL_RE.test(email); }
 
+// ---------- проверка опечаток в почте (gmail.con, gmial.com и т.п.) ----------
+const MAIL_TLDS = ('com ru net org info io me co pro biz tv cc app dev xyz online site store shop tech cloud space ' +
+  'live life world email club team fun vip icu top eu de fr it es pl tr uk us ca su by kz ua uz kg ge az am md lt lv ' +
+  'ee fi se no dk nl be ch at cz sk hu ro bg gr pt ie is il ae sa eg za br mx ar cl pe in cn jp kr id my sg th vn ' +
+  'ph hk tw nz au').split(' ');
+const MAIL_TLD_SET = new Set(MAIL_TLDS);
+const MAIL_KNOWN = ('gmail.com googlemail.com yandex.ru yandex.com mail.ru bk.ru list.ru inbox.ru internet.ru rambler.ru ' +
+  'outlook.com hotmail.com live.com icloud.com me.com yahoo.com proton.me protonmail.com vk.com mail.com').split(' ');
+const MAIL_NAMES = ('gmail googlemail yandex mail bk list inbox internet rambler outlook hotmail live icloud yahoo proton protonmail vk').split(' ');
+
+function mailDist(a, b) {
+  const m = a.length, n = b.length;
+  let prev = new Array(n + 1), cur = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const t = prev; prev = cur; cur = t;
+  }
+  return prev[n];
+}
+function mailClosest(word, list, max) {
+  let best = null, bestD = max + 1;
+  for (const w of list) {
+    const d = mailDist(word, w);
+    if (d < bestD) { bestD = d; best = w; }
+  }
+  return bestD <= max ? best : null;
+}
+// Возвращает { message, suggestion } при опечатке/некорректном адресе, иначе null.
+function emailProblem(email) {
+  const s = String(email || '').trim().toLowerCase();
+  const at = s.lastIndexOf('@');
+  const generic = { message: 'Вы неправильно ввели почту — проверьте адрес.', suggestion: null };
+  if (at < 1 || at === s.length - 1) return generic;
+  const name = s.slice(0, at), domain = s.slice(at + 1);
+  if (!EMAIL_RE.test(s)) {
+    const g = mailClosest(domain, MAIL_KNOWN, 2);
+    if (g) return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + name + '@' + g, suggestion: name + '@' + g };
+    return generic;
+  }
+  const dot = domain.lastIndexOf('.');
+  const host = domain.slice(0, dot), tld = domain.slice(dot + 1);
+  if (!MAIL_TLD_SET.has(tld)) {
+    const g = mailClosest(tld, MAIL_TLDS, 2) || 'com';
+    const sugg = name + '@' + host + '.' + g;
+    return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + sugg, suggestion: sugg };
+  }
+  if (!MAIL_KNOWN.includes(domain)) {
+    const g = mailClosest(host, MAIL_NAMES, 2);
+    if (g && g !== host) {
+      const sugg = name + '@' + g + '.' + tld;
+      return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + sugg, suggestion: sugg };
+    }
+  }
+  return null;
+}
+
 function hashPassword(password, saltHex) {
   return crypto.scryptSync(password, Buffer.from(saltHex, 'hex'), 64, { N: 16384, r: 8, p: 1 }).toString('hex');
 }
@@ -838,7 +899,8 @@ async function handleRegister(req, res) {
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
-  if (!validEmail(email)) return sendJson(res, 400, { ok: false, error: 'Введи корректный email.' });
+  const emailBad = emailProblem(email);
+  if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
   if (password.length < 6 || password.length > 200) return sendJson(res, 400, { ok: false, error: 'Пароль должен быть от 6 до 200 символов.' });
 
   const accounts = readAccounts();
@@ -963,7 +1025,8 @@ async function handleResendCode(req, res) {
   let body;
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const email = normalizeEmail(body.email);
-  if (!validEmail(email)) return sendJson(res, 400, { ok: false, error: 'Введи корректный email.' });
+  const emailBad = emailProblem(email);
+  if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
   const accounts = readAccounts();
   const user = accounts.find((u) => u.email === email);
   if (!user) return sendJson(res, 404, { ok: false, error: 'Аккаунт с такой почтой не найден.' });
@@ -1052,7 +1115,8 @@ async function handleChangeEmail(req, res) {
   if (!verifyPassword(password, user)) {
     return sendJson(res, 403, { ok: false, code: 'INVALID_PASSWORD', error: 'Неверный пароль.' });
   }
-  if (!validEmail(newEmail)) return sendJson(res, 400, { ok: false, code: 'INVALID_EMAIL', error: 'Введи корректный email.' });
+  const emailBad = emailProblem(newEmail);
+  if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
   if (newEmail === user.email) {
     return sendJson(res, 400, { ok: false, code: 'SAME_EMAIL', error: 'Эта почта уже привязана к аккаунту.' });
   }
