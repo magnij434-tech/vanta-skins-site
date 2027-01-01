@@ -1191,6 +1191,118 @@ async function handleGoogleAuth(req, res) {
   sendJson(res, 200, { ok: true, token: signed.token, expiresAt: signed.expiresAt, user: publicUser(user), created });
 }
 
+// ---------- вход через GitHub (OAuth 2.0, redirect flow) ----------
+const GH_STATES = new Map();
+const GH_STATE_TTL_MS = 10 * 60 * 1000;
+
+function ghClientId() { return (process.env.VANTA_GITHUB_CLIENT_ID || '').trim(); }
+function ghClientSecret() { return (process.env.VANTA_GITHUB_CLIENT_SECRET || '').trim(); }
+function ghRedirectUri(req) { return publicUrlOf(req).replace(/\/+$/, '') + '/api/auth/github/callback'; }
+function ghRedirect(res, location) {
+  res.writeHead(302, {
+    Location: location,
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end();
+}
+
+function handleGitHubStart(req, res) {
+  if (!ghClientId() || !ghClientSecret()) {
+    return ghRedirect(res, '/?login_error=' + encodeURIComponent('Вход через GitHub пока не настроен на сервере.'));
+  }
+  const state = crypto.randomBytes(24).toString('hex');
+  GH_STATES.set(state, { exp: Date.now() + GH_STATE_TTL_MS });
+  if (GH_STATES.size > 2000) {
+    const now = Date.now();
+    for (const [k, v] of GH_STATES) if (!v || v.exp < now) GH_STATES.delete(k);
+  }
+  const u = new URL('https://github.com/login/oauth/authorize');
+  u.searchParams.set('client_id', ghClientId());
+  u.searchParams.set('redirect_uri', ghRedirectUri(req));
+  u.searchParams.set('scope', 'read:user user:email');
+  u.searchParams.set('state', state);
+  u.searchParams.set('allow_signup', 'true');
+  return ghRedirect(res, u.toString());
+}
+
+async function handleGitHubCallback(req, res, url) {
+  const fail = (msg) => ghRedirect(res, '/?login_error=' + encodeURIComponent(msg));
+  try {
+    if (url.searchParams.get('error')) return fail('Вход через GitHub отменён.');
+    const state = String(url.searchParams.get('state') || '');
+    const saved = GH_STATES.get(state);
+    GH_STATES.delete(state);
+    if (!saved || saved.exp < Date.now()) return fail('Сессия входа через GitHub истекла. Попробуй ещё раз.');
+    const code = String(url.searchParams.get('code') || '');
+    if (!code) return fail('GitHub не выдал код входа.');
+
+    const tokRes = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'vanta-skins-site' },
+      body: JSON.stringify({ client_id: ghClientId(), client_secret: ghClientSecret(), code, redirect_uri: ghRedirectUri(req) }),
+    });
+    const tokJson = await tokRes.json().catch(() => null);
+    const accessToken = tokJson && tokJson.access_token;
+    if (!accessToken) return fail('GitHub не подтвердил вход.');
+
+    const apiHeaders = { Authorization: 'Bearer ' + accessToken, Accept: 'application/vnd.github+json', 'User-Agent': 'vanta-skins-site' };
+    const meRes = await fetch('https://api.github.com/user', { headers: apiHeaders });
+    const meJson = meRes.ok ? await meRes.json().catch(() => null) : null;
+    if (!meJson || !meJson.id) return fail('Не удалось получить профиль GitHub.');
+
+    let email = normalizeEmail(meJson.email || '');
+    if (!email) {
+      const emRes = await fetch('https://api.github.com/user/emails', { headers: apiHeaders });
+      const list = emRes.ok ? await emRes.json().catch(() => null) : null;
+      const arr = Array.isArray(list) ? list : [];
+      const best = arr.find((e) => e && e.primary && e.verified) || arr.find((e) => e && e.verified);
+      email = normalizeEmail((best && best.email) || '');
+    }
+    if (!validEmail(email) || emailProblem(email)) return fail('GitHub не передал подтверждённую почту.');
+
+    const accounts = readAccounts();
+    let user = accounts.find((u) => u.email === email);
+    let created = false;
+    if (!user) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      user = {
+        id: newId(),
+        email,
+        salt,
+        passHash: hashPassword(crypto.randomBytes(32).toString('hex'), salt),
+        plan: 'free',
+        emailVerified: true,
+        emailVerifiedAt: nowIso(),
+        createdAt: nowIso(),
+        lastLoginAt: null,
+        launcherLinkedAt: null,
+        launcherDevice: null,
+        subscription: { active: false, expiresAt: null, lifetime: false, source: null, activatedAt: null },
+        tokenEpoch: newTokenEpoch(),
+        githubSub: String(meJson.id),
+        githubLogin: clean(meJson.login, 60) || null,
+      };
+      accounts.push(user);
+      created = true;
+    } else {
+      if (!user.emailVerified) { user.emailVerified = true; user.emailVerifiedAt = nowIso(); }
+      user.githubSub = String(meJson.id);
+      if (meJson.login) user.githubLogin = clean(meJson.login, 60) || null;
+    }
+    recordLogin(req, user, { client: 'web' });
+    writeAccounts(accounts);
+    const signed = signToken(user);
+    audit(req, created ? 'github-register' : 'github-login', { email: maskEmail(email) });
+    console.log('[vanta-site] github ' + (created ? 'register' : 'login') + ': ' + maskEmail(email));
+    return ghRedirect(res, '/?login_token=' + encodeURIComponent(signed.token));
+  } catch (err) {
+    console.error('[vanta-site] github oauth error:', err && err.message);
+    return fail('Ошибка входа через GitHub. Попробуй ещё раз.');
+  }
+}
+
 // ---------- привязка новой почты и смена пароля (для вошедших) ----------
 
 function otherAccountWithEmail(accounts, email, exceptId) {
@@ -1993,11 +2105,125 @@ function handleDownloadScript(req, res) {
   res.end(buf);
 }
 
+// ---------- защита от флуда / DoS (token bucket + чёрный список) ----------
+const GUARD = {
+  ipCapacity: 120, ipWindowMs: 10000,
+  authCapacity: 24, authWindowMs: 60000,
+  globalCapacity: 2500, globalWindowMs: 10000,
+  maxInflight: 320,
+  strikeLimit: 24, strikeWindowMs: 600000,
+  banMs: 900000,
+  ip: new Map(), auth: new Map(), global: new Map(), strikes: new Map(), banned: new Map(),
+  inflight: 0,
+  lastSweep: Date.now(),
+  blockedTotal: 0,
+};
+const GUARD_AUTH_PATHS = [
+  '/api/login', '/api/register', '/api/verify-email', '/api/resend-code',
+  '/api/auth/', '/api/admin/login', '/api/account/password', '/api/admin/password',
+  '/api/redeem', '/api/telegram/link', '/api/download/',
+];
+const GUARD_FREE_PATHS = ['/api/health'];
+
+function guardBucket(map, key, capacity, windowMs) {
+  const now = Date.now();
+  let b = map.get(key);
+  if (!b) { b = { tokens: capacity, ts: now }; map.set(key, b); }
+  else {
+    const add = (now - b.ts) * (capacity / windowMs);
+    if (add > 0) b.tokens = Math.min(capacity, b.tokens + add);
+    b.ts = now;
+  }
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  return true;
+}
+
+function guardSweep() {
+  const now = Date.now();
+  if (now - GUARD.lastSweep < 60000) return;
+  GUARD.lastSweep = now;
+  for (const m of [GUARD.ip, GUARD.auth, GUARD.strikes]) {
+    if (m.size < 3000) continue;
+    for (const [k, v] of m) if (!v || now - (v.ts || 0) > 600000) m.delete(k);
+  }
+  for (const [k, v] of GUARD.banned) if (!v || v < now) GUARD.banned.delete(k);
+}
+
+function guardVerdict(req) {
+  const path = String(req.url || '').split('?')[0];
+  if (GUARD_FREE_PATHS.indexOf(path) >= 0) return { allow: true };
+  const now = Date.now();
+  const ip = clientIpOf(req);
+  const until = GUARD.banned.get(ip);
+  if (until) {
+    if (until > now) return { allow: false, status: 429, message: 'Слишком много запросов. Попробуй позже.' };
+    GUARD.banned.delete(ip);
+  }
+  if (GUARD.inflight >= GUARD.maxInflight) {
+    return { allow: false, status: 503, message: 'Сервер перегружен. Попробуй через несколько секунд.' };
+  }
+  guardSweep();
+  const sensitive = GUARD_AUTH_PATHS.some((p) => path.startsWith(p));
+  if (!guardBucket(GUARD.ip, ip, GUARD.ipCapacity, GUARD.ipWindowMs)) {
+    guardStrike(ip);
+    return { allow: false, status: 429, message: 'Слишком много запросов. Немного подожди.' };
+  }
+  if (sensitive && !guardBucket(GUARD.auth, ip, GUARD.authCapacity, GUARD.authWindowMs)) {
+    guardStrike(ip, 3);
+    return { allow: false, status: 429, message: 'Слишком много попыток. Попробуй через минуту.' };
+  }
+  if (!guardBucket(GUARD.global, 'global', GUARD.globalCapacity, GUARD.globalWindowMs)) {
+    return { allow: false, status: 503, message: 'Сайт под нагрузкой. Попробуй через несколько секунд.' };
+  }
+  GUARD.inflight += 1;
+  return { allow: true };
+}
+
+function guardStrike(ip, weight) {
+  const now = Date.now();
+  let s = GUARD.strikes.get(ip);
+  if (!s || now - (s.ts || 0) > GUARD.strikeWindowMs) s = { n: 0, ts: now };
+  s.n += (weight || 1);
+  s.ts = now;
+  GUARD.strikes.set(ip, s);
+  if (s.n >= GUARD.strikeLimit && !GUARD.banned.get(ip)) {
+    GUARD.banned.set(ip, now + GUARD.banMs);
+    GUARD.strikes.delete(ip);
+    GUARD.blockedTotal += 1;
+    try { audit(null, 'guard-ban', { ip, minutes: Math.round(GUARD.banMs / 60000) }); } catch (e) {}
+  }
+}
+
+function guardDeny(req, res, verdict) {
+  GUARD.blockedTotal += 1;
+  try {
+    res.writeHead(verdict.status || 429, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Retry-After': '30',
+      'Connection': 'close',
+    });
+    res.end(JSON.stringify({ ok: false, code: 'RATE_LIMITED', error: verdict.message || 'Слишком много запросов.' }));
+  } catch (e) { try { req.destroy(); } catch (e2) {} }
+}
+
 // ---------- server ----------
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
   const pathname = decodeURIComponent(url.pathname);
   const method = (req.method || 'GET').toUpperCase();
+
+  const verdict = guardVerdict(req);
+  if (!verdict.allow) return guardDeny(req, res, verdict);
+  let inflightDone = false;
+  const inflightRelease = () => {
+    if (inflightDone) return;
+    inflightDone = true;
+    GUARD.inflight = Math.max(0, GUARD.inflight - 1);
+  };
+  res.on('close', inflightRelease);
+  res.on('finish', inflightRelease);
 
   if (pathname.startsWith('/api/')) {
     cors(res);
@@ -2019,9 +2245,16 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true });
       }
       if (pathname === '/api/config' && method === 'GET') {
-        return sendJson(res, 200, { ok: true, googleClientId: (process.env.VANTA_GOOGLE_CLIENT_ID || '').trim() });
+        return sendJson(res, 200, {
+          ok: true,
+          googleClientId: (process.env.VANTA_GOOGLE_CLIENT_ID || '').trim(),
+          githubEnabled: !!(ghClientId() && ghClientSecret()),
+          telegramEnabled: !!tgBot,
+        });
       }
       if (pathname === '/api/auth/google' && method === 'POST') return await handleGoogleAuth(req, res);
+      if (pathname === '/api/auth/github/start' && method === 'GET') return handleGitHubStart(req, res);
+      if (pathname === '/api/auth/github/callback' && method === 'GET') return await handleGitHubCallback(req, res, url);
       if (pathname === '/api/register' && method === 'POST') return await handleRegister(req, res);
       if (pathname === '/api/verify-email' && method === 'POST') return await handleVerifyEmail(req, res);
       if (pathname === '/api/resend-code' && method === 'POST') return await handleResendCode(req, res);
@@ -2145,6 +2378,10 @@ const canListen = (message) => {
 };
 (async () => {
   try { await datasync.pull(); } catch (err) { console.error('[vanta-site] sync pull error:', err.message); }
+  server.requestTimeout = 25000;
+  server.headersTimeout = 12000;
+  server.keepAliveTimeout = 5000;
+  server.maxHeadersCount = 100;
   server.listen(PORT, HOST, () => {
   canListen();
   initAdmin();
