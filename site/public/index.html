@@ -1211,24 +1211,6 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
           <div class="vprow" style="margin-top:10px"><button type="button" class="vpbtn primary" id="vpBtnPw">Сменить пароль</button></div>
           <div class="vpmsg" id="vpPwMsg"></div>
         </div>
-
-        <div class="vpcard" id="vpTgCard">
-          <h3>Telegram</h3>
-          <p class="vpmut" id="vpTgState">Проверяем привязку…</p>
-          <div class="vprow" id="vpTgActions" style="display:none">
-            <button type="button" class="vpbtn primary" id="vpBtnTgLink">Привязать Telegram</button>
-            <button type="button" class="vpbtn danger sm" id="vpBtnTgUnlink">Отвязать</button>
-          </div>
-          <div id="vpTgBox" style="display:none;margin-top:10px">
-            <p class="vpmut">Открой бота и отправь ему код (или нажми «Открыть бота»):</p>
-            <div class="vprow">
-              <code id="vpTgCode" style="font-size:18px;letter-spacing:2px"></code>
-              <a class="vpbtn" id="vpTgOpenBot" target="_blank" rel="noopener">Открыть бота</a>
-            </div>
-            <p class="vpmut" id="vpTgHint" style="margin-top:8px"></p>
-          </div>
-          <div class="vpmsg" id="vpTgMsg"></div>
-        </div>
       </div>
 
       <div class="vpcard" id="vpAdminCard">
@@ -1382,49 +1364,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       return '<tr><td>' + fmt(l.at) + '</td><td>' + (l.client === 'launcher' ? 'лаунчер' : 'сайт') + '</td><td class="mono">' + esc(l.ip || '—') + '</td><td>' + esc(l.device || '—') + '</td></tr>';
     }).join('');
     $('vpLoginsEmpty').hidden = rows.length > 0;
-
-    renderTelegram(u);
   }
-
-  function renderTelegram(u) {
-    var state = $('vpTgState'), actions = $('vpTgActions');
-    if (!state || !actions) return;
-    var tg = (u && u.telegram) || {};
-    if (tg.linked) {
-      state.textContent = 'Привязан' + (tg.username ? ' (@' + tg.username + ')' : '') + (tg.linkedAt ? ' · ' + fmt(tg.linkedAt) : '');
-    } else if (tg.botEnabled === false) {
-      state.textContent = 'Телеграм-бот пока не настроен на сервере.';
-    } else {
-      state.textContent = 'Telegram не привязан. Привяжи, чтобы получать коды входа в бота.';
-    }
-    actions.style.display = tg.botEnabled === false ? 'none' : '';
-    var linkBtn = $('vpBtnTgLink'), unlinkBtn = $('vpBtnTgUnlink');
-    if (linkBtn) linkBtn.style.display = tg.linked ? 'none' : '';
-    if (unlinkBtn) unlinkBtn.style.display = tg.linked ? '' : 'none';
-  }
-
-  var tgLinkBtn = $('vpBtnTgLink');
-  if (tgLinkBtn) tgLinkBtn.addEventListener('click', async function () {
-    var r = await call('/api/telegram/link', 'POST', {});
-    if (!r.ok) return msg('vpTgMsg', r.error || 'Не удалось получить код.', false);
-    $('vpTgBox').style.display = '';
-    $('vpTgCode').textContent = r.code || r.token || '';
-    $('vpTgHint').textContent = r.instruction || '';
-    var open = $('vpTgOpenBot');
-    if (r.url) { open.href = r.url; open.style.display = ''; }
-    else if (r.botUsername) { open.href = 'https://t.me/' + r.botUsername; open.style.display = ''; }
-    else { open.style.display = 'none'; }
-    msg('vpTgMsg', 'Код действует ' + (r.expiresInMinutes || 15) + ' мин.', true);
-  });
-
-  var tgUnlinkBtn = $('vpBtnTgUnlink');
-  if (tgUnlinkBtn) tgUnlinkBtn.addEventListener('click', async function () {
-    var r = await call('/api/telegram/unlink', 'POST', {});
-    if (!r.ok) return msg('vpTgMsg', r.error || 'Не удалось отвязать.', false);
-    $('vpTgBox').style.display = 'none';
-    msg('vpTgMsg', 'Telegram отвязан.', true);
-    loadMe();
-  });
 
   async function loadMe() {
     token = lsGet(TOKEN_KEY);
