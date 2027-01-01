@@ -2368,6 +2368,42 @@ function guardDeny(req, res, verdict) {
 }
 
 // ---------- server ----------
+// ---------- ловушка для крякеров ----------
+const TROLL_FILE = path.join(PUBLIC_DIR, 'troll.html');
+let trollCache = null;
+
+function crackerProbe(pathname, rawUrl) {
+  const p = String(pathname || '').toLowerCase();
+  const raw = String(rawUrl || '').toLowerCase();
+  if (/(^|[\/\\])\.\.([\/\\]|$)|%2e%2e|%252e/.test(raw)) return true;
+  if (/(^|\/)\.(env|git|svn|hg|ssh|aws|npmrc|htpasswd|htaccess|ds_store)/.test(p)) return true;
+  if (/\/(wp-admin|wp-login|wp-content|xmlrpc|phpmyadmin|pma|adminer|myadmin|shell|webshell|c99|r57|wso|backdoor|vendor\/phpunit)/.test(p)) return true;
+  if (/(^|\/)(server|app|index|main|config|settings|package|package-lock|tsconfig|credentials|secrets|secret|backup|dump|db|database|site|loader|vanta_loader|accounts|keys)\.(js|mjs|cjs|ts|json|py|bak|old|orig|sql|zip|rar|tar|gz|yml|yaml|txt|log|env)/.test(p)) return true;
+  if (/\.(sql|bak|backup|old|orig|swp|swo|zip|rar|7z|tar|gz|env|ini|conf|log)$/.test(p)) return true;
+  if (/\/(etc\/passwd|etc\/shadow|proc\/self\/environ|windows\/win\.ini)/.test(p)) return true;
+  if (/(view-source|[?&]source|source=|__debug|__source|phpinfo)/.test(raw)) return true;
+  if (p === '/api' || p === '/api/' || p === '/.git') return true;
+  return false;
+}
+
+function sendTrollPage(req, res, method) {
+  try {
+    if (!trollCache) trollCache = fs.readFileSync(TROLL_FILE);
+    try { audit(req, 'cracker-probe', { path: String(req.url || '').slice(0, 180) }); } catch (e) {}
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': trollCache.length,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
+    res.end(method === 'HEAD' ? undefined : trollCache);
+  } catch (err) {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('ты тупой крякер :)');
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
   const pathname = decodeURIComponent(url.pathname);
@@ -2460,6 +2496,17 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
     res.end('Method Not Allowed');
     return;
   }
+
+  // Ловушка для «крякеров»: ткнут в исходники, бэкапы, .git — получит шуточную страницу.
+  if (pathname === '/troll-laugh.jpg') {
+    try {
+      const img = fs.readFileSync(path.join(PUBLIC_DIR, 'troll-laugh.jpg'));
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': img.length, 'Cache-Control': 'public, max-age=86400' });
+      res.end(method === 'HEAD' ? undefined : img);
+    } catch (err) { res.writeHead(404); res.end(); }
+    return;
+  }
+  if (crackerProbe(pathname, req.url)) return sendTrollPage(req, res, method);
   if (pathname === '/' || pathname === '/index.html') {
     try {
       const data = fs.readFileSync(INDEX_FILE);
