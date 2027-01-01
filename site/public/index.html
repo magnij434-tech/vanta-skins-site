@@ -280,6 +280,17 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     token = v || '';
     try { if (token) localStorage.setItem('vanta_token', token); else localStorage.removeItem('vanta_token'); } catch (e) {}
   }
+  // Вход из лаунчера: сайт открыт с ?vanta_launcher=ПОРТ&vanta_state=... —
+  // после входа (в т.ч. через Google) возвращаем токен в лаунчер.
+  const launcherParams = new URLSearchParams(location.search);
+  const launcherPort = Number(launcherParams.get('vanta_launcher') || 0) || 0;
+  const launcherState = launcherParams.get('vanta_state') || '';
+  function handoffToLauncher(tok) {
+    if (!launcherPort || !tok) return false;
+    const url = 'http://127.0.0.1:' + launcherPort + '/vanta-auth?state=' + encodeURIComponent(launcherState) +
+      '&token=' + encodeURIComponent(tok);
+    try { location.href = url; return true; } catch (e) { return false; }
+  }
   function openDialog() {
     if (!auth.open) auth.showModal();
     render();
@@ -535,6 +546,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     }
     saveToken(data.token);
     saveUser(data.user);
+    if (handoffToLauncher(data.token)) return;
     q('authCode').value = '';
     pendingEmail = '';
     setError(''); setNote('');
@@ -714,6 +726,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     if (data.token) {
       saveToken(data.token);
       saveUser(data.user);
+      if (handoffToLauncher(data.token)) return;
       q('authPassword').value = '';
       q('authConfirm').value = '';
       setError(''); setNote(''); setSubMessage('');
@@ -854,6 +867,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     if (!data || !data.ok || !data.token) { setError((data && data.error) || 'Не удалось войти через Google.'); return; }
     saveToken(data.token);
     saveUser(data.user);
+    if (handoffToLauncher(data.token)) return;
     setError(''); setNote(''); setSubMessage('');
     render();
     if (typeof window.vantaProfileOpen === 'function') {
@@ -888,6 +902,13 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       if (googleClientId) initGoogle();
     } catch (e) {}
   })();
+
+  if (launcherPort) {
+    setMode('login');
+    openDialog();
+    setNote('Вход для Vanta Launcher: нажми «Continue with Google» или войди по почте — лаунчер подключится сам.');
+    try { const existing = localStorage.getItem('vanta_token'); if (existing && handoffToLauncher(existing)) return; } catch (e) {}
+  }
 
   render();
   refresh(true);
