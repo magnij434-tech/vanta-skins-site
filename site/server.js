@@ -1060,60 +1060,134 @@ async function handleGitHubCallback(req, res, url) {
     const accessToken = tokJson && tokJson.access_token;
     if (!accessToken) return fail('GitHub не подтвердил вход.');
 
-    const apiHeaders = { Authorization: 'Bearer ' + accessToken, Accept: 'application/vnd.github+json', 'User-Agent': 'vanta-skins-site' };
-    const meRes = await fetch('https://api.github.com/user', { headers: apiHeaders });
-    const meJson = meRes.ok ? await meRes.json().catch(() => null) : null;
-    if (!meJson || !meJson.id) return fail('Не удалось получить профиль GitHub.');
-
-    let email = normalizeEmail(meJson.email || '');
-    if (!email) {
-      const emRes = await fetch('https://api.github.com/user/emails', { headers: apiHeaders });
-      const list = emRes.ok ? await emRes.json().catch(() => null) : null;
-      const arr = Array.isArray(list) ? list : [];
-      const best = arr.find((e) => e && e.primary && e.verified) || arr.find((e) => e && e.verified);
-      email = normalizeEmail((best && best.email) || '');
-    }
-    if (!validEmail(email) || emailProblem(email)) return fail('GitHub не передал подтверждённую почту.');
-
-    const accounts = readAccounts();
-    let user = accounts.find((u) => u.email === email);
-    let created = false;
-    if (!user) {
-      const salt = crypto.randomBytes(16).toString('hex');
-      user = {
-        id: newId(),
-        email,
-        salt,
-        passHash: hashPassword(crypto.randomBytes(32).toString('hex'), salt),
-        plan: 'free',
-        emailVerified: true,
-        emailVerifiedAt: nowIso(),
-        createdAt: nowIso(),
-        lastLoginAt: null,
-        launcherLinkedAt: null,
-        launcherDevice: null,
-        subscription: { active: false, expiresAt: null, lifetime: false, source: null, activatedAt: null },
-        tokenEpoch: newTokenEpoch(),
-        githubSub: String(meJson.id),
-        githubLogin: clean(meJson.login, 60) || null,
-      };
-      accounts.push(user);
-      created = true;
-    } else {
-      if (!user.emailVerified) { user.emailVerified = true; user.emailVerifiedAt = nowIso(); }
-      user.githubSub = String(meJson.id);
-      if (meJson.login) user.githubLogin = clean(meJson.login, 60) || null;
-    }
-    recordLogin(req, user, { client: 'web' });
-    writeAccounts(accounts);
-    const signed = signToken(user);
-    audit(req, created ? 'github-register' : 'github-login', { email: maskEmail(email) });
-    console.log('[vanta-site] github ' + (created ? 'register' : 'login') + ': ' + maskEmail(email));
-    return ghRedirect(res, back({ login_token: signed.token }));
+    const result = await githubProfileLogin(req, accessToken, { client: 'web' });
+    if (!result.ok) return fail(result.error);
+    return ghRedirect(res, back({ login_token: result.token }));
   } catch (err) {
     console.error('[vanta-site] github oauth error:', err && err.message);
     return fail('Ошибка входа через GitHub. Попробуй ещё раз.');
   }
+}
+
+// Вход через GitHub по токену (общий для redirect- и device-потока).
+async function githubProfileLogin(req, accessToken, info) {
+  const apiHeaders = { Authorization: 'Bearer ' + accessToken, Accept: 'application/vnd.github+json', 'User-Agent': 'vanta-skins-site' };
+  const meRes = await fetch('https://api.github.com/user', { headers: apiHeaders });
+  const meJson = meRes.ok ? await meRes.json().catch(() => null) : null;
+  if (!meJson || !meJson.id) return { ok: false, error: 'Не удалось получить профиль GitHub.' };
+
+  let email = normalizeEmail(meJson.email || '');
+  if (!email) {
+    const emRes = await fetch('https://api.github.com/user/emails', { headers: apiHeaders });
+    const list = emRes.ok ? await emRes.json().catch(() => null) : null;
+    const arr = Array.isArray(list) ? list : [];
+    const best = arr.find((e) => e && e.primary && e.verified) || arr.find((e) => e && e.verified);
+    email = normalizeEmail((best && best.email) || '');
+  }
+  if (!validEmail(email) || emailProblem(email)) return { ok: false, error: 'GitHub не передал подтверждённую почту.' };
+
+  const accounts = readAccounts();
+  let user = accounts.find((u) => u.email === email);
+  let created = false;
+  if (!user) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    user = {
+      id: newId(),
+      email,
+      salt,
+      passHash: hashPassword(crypto.randomBytes(32).toString('hex'), salt),
+      plan: 'free',
+      emailVerified: true,
+      emailVerifiedAt: nowIso(),
+      createdAt: nowIso(),
+      lastLoginAt: null,
+      launcherLinkedAt: null,
+      launcherDevice: null,
+      subscription: { active: false, expiresAt: null, lifetime: false, source: null, activatedAt: null },
+      tokenEpoch: newTokenEpoch(),
+      githubSub: String(meJson.id),
+      githubLogin: clean(meJson.login, 60) || null,
+    };
+    accounts.push(user);
+    created = true;
+  } else {
+    if (!user.emailVerified) { user.emailVerified = true; user.emailVerifiedAt = nowIso(); }
+    user.githubSub = String(meJson.id);
+    if (meJson.login) user.githubLogin = clean(meJson.login, 60) || null;
+  }
+  const body = info || {};
+  recordLogin(req, user, body);
+  linkLauncher(user, body);
+  writeAccounts(accounts);
+  const signed = signToken(user);
+  audit(req, created ? 'github-register' : 'github-login', { email: maskEmail(email) });
+  console.log('[vanta-site] github ' + (created ? 'register' : 'login') + ': ' + maskEmail(email));
+  return { ok: true, created, token: signed.token, expiresAt: signed.expiresAt, user: publicUser(user) };
+}
+
+// ---------- вход через GitHub без client_secret: Device Flow ----------
+async function handleGitHubDeviceStart(req, res) {
+  if (!ghClientId()) {
+    return sendJson(res, 503, { ok: false, code: 'GITHUB_NOT_CONFIGURED', error: 'Вход через GitHub пока не настроен.' });
+  }
+  let json = null;
+  try {
+    const r = await fetch('https://github.com/login/device/code', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'vanta-skins-site' },
+      body: JSON.stringify({ client_id: ghClientId(), scope: 'read:user user:email' }),
+    });
+    json = await r.json().catch(() => null);
+  } catch (err) {
+    console.error('[vanta-site] github device start error:', err && err.message);
+    json = null;
+  }
+  if (!json || !json.device_code) {
+    const reason = json && json.error === 'device_flow_disabled'
+      ? 'В OAuth App на GitHub не включён Device Flow (галочка «Enable Device Flow»).'
+      : 'GitHub не выдал код входа. Попробуй ещё раз.';
+    return sendJson(res, 502, { ok: false, code: (json && json.error) || 'GITHUB_DEVICE_ERROR', error: reason });
+  }
+  const verify = json.verification_uri || 'https://github.com/login/device';
+  return sendJson(res, 200, {
+    ok: true,
+    deviceCode: json.device_code,
+    userCode: json.user_code,
+    verificationUri: verify,
+    verificationUriComplete: json.verification_uri_complete || (verify + '?user_code=' + encodeURIComponent(json.user_code || '')),
+    interval: Number(json.interval) || 5,
+    expiresIn: Number(json.expires_in) || 900,
+  });
+}
+
+async function handleGitHubDevicePoll(req, res) {
+  let body;
+  try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
+  const deviceCode = String(body.deviceCode || '').trim();
+  if (!deviceCode) return sendJson(res, 400, { ok: false, error: 'Нет кода устройства.' });
+  if (!ghClientId()) return sendJson(res, 503, { ok: false, error: 'Вход через GitHub пока не настроен.' });
+  let json = null;
+  try {
+    const r = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'vanta-skins-site' },
+      body: JSON.stringify({ client_id: ghClientId(), device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }),
+    });
+    json = await r.json().catch(() => null);
+  } catch (err) {
+    console.error('[vanta-site] github device poll error:', err && err.message);
+    json = null;
+  }
+  if (!json) return sendJson(res, 200, { ok: false, error: 'GitHub не ответил. Попробуй ещё раз.' });
+  if (json.error === 'authorization_pending') return sendJson(res, 200, { ok: true, pending: true, interval: 5 });
+  if (json.error === 'slow_down') return sendJson(res, 200, { ok: true, pending: true, interval: 10 });
+  if (json.error === 'expired_token') return sendJson(res, 200, { ok: false, code: 'EXPIRED', error: 'Код устарел — нажми «GitHub» ещё раз.' });
+  if (json.error === 'access_denied') return sendJson(res, 200, { ok: false, code: 'DENIED', error: 'Вход через GitHub отменён.' });
+  if (!json.access_token) return sendJson(res, 200, { ok: false, error: json.error_description || 'GitHub не подтвердил вход.' });
+
+  const result = await githubProfileLogin(req, json.access_token, { client: body.client === 'launcher' ? 'launcher' : 'site', device: body.device });
+  if (!result.ok) return sendJson(res, 200, { ok: false, error: result.error });
+  return sendJson(res, 200, { ok: true, pending: false, token: result.token, expiresAt: result.expiresAt, user: result.user, created: result.created });
 }
 
 // ---------- привязка новой почты и смена пароля (для вошедших) ----------
@@ -2264,11 +2338,13 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, {
           ok: true,
           googleClientId: (process.env.VANTA_GOOGLE_CLIENT_ID || '').trim(),
-          githubEnabled: !!(ghClientId() && ghClientSecret()),
+          githubEnabled: !!ghClientId(),
                 });
       }
       if (pathname === '/api/auth/google' && method === 'POST') return await handleGoogleAuth(req, res);
       if (pathname === '/api/auth/github/start' && method === 'GET') return handleGitHubStart(req, res, url);
+    if (pathname === '/api/auth/github/device' && method === 'POST') return await handleGitHubDeviceStart(req, res);
+    if (pathname === '/api/auth/github/device/poll' && method === 'POST') return await handleGitHubDevicePoll(req, res);
       if (pathname === '/api/auth/github/callback' && method === 'GET') return await handleGitHubCallback(req, res, url);
       if (pathname === '/api/register' && method === 'POST') return await handleRegister(req, res);
       if (pathname === '/api/verify-email' && method === 'POST') return await handleVerifyEmail(req, res);

@@ -223,15 +223,16 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
 <button type="button" class="auth-x" id="authClose" aria-label="Закрыть" title="Закрыть">×</button>
 <h2 id="authTitle">Аккаунт Vanta Skins</h2>
 <div id="authLoggedOut">
-<div id="authGoogleWrap" hidden style="margin:8px 0 12px">
-<div id="authGoogleBtn"></div>
-<p class="mut" style="font-size:12px;margin-top:6px">Вход через Google: аккаунт создаётся сразу, почта уже подтверждена.</p>
+<div id="authOauthWrap" hidden style="display:flex;gap:8px;margin:10px 0 12px">
+<button type="button" class="btn ghost" id="authGoogleBtn" style="flex:1">Google</button>
+<button type="button" class="btn ghost" id="authGithubBtn" style="flex:1">GitHub</button>
 </div>
-<div id="authGithubWrap" hidden style="margin:8px 0 12px">
-<a class="btn ghost" id="authGithubBtn" href="/api/auth/github/start" style="display:flex;align-items:center;justify-content:center;gap:9px;text-decoration:none">
-<svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
-Войти через GitHub</a>
-<p class="mut" style="font-size:12px;margin-top:6px">Вход через GitHub: аккаунт создаётся сразу, почта из профиля GitHub уже подтверждена.</p>
+<div id="authGoogleGsi" style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden" aria-hidden="true"></div>
+<div id="authGithubBox" hidden style="margin:10px 0 12px;padding:12px;border:1px solid #2a2d3c;border-radius:10px">
+<p class="mut" style="font-size:12px;margin:0 0 6px">Код для входа на GitHub:</p>
+<div id="authGithubCode" style="font-size:22px;font-weight:700;letter-spacing:2px;margin-bottom:8px">····</div>
+<a class="btn ghost" id="authGithubLink" href="https://github.com/login/device" target="_blank" rel="noopener" style="display:inline-flex;text-decoration:none">Открыть GitHub</a>
+<p class="mut" id="authGithubHint" style="font-size:12px;margin:8px 0 0">Введи код на GitHub — вход завершится сам.</p>
 </div>
 <div class="tabs" id="authTabs"><button type="button" class="tab on" data-authmode="login">Вход</button><button type="button" class="tab" data-authmode="register">Регистрация</button></div>
 <form id="authForm" novalidate>
@@ -1001,7 +1002,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
 
   let googleClientId = '';
   function googleLoginDone(data) {
-    if (!data || !data.ok || !data.token) { setError((data && data.error) || 'Не удалось войти через Google.'); return; }
+    if (!data || !data.ok || !data.token) { setError((data && data.error) || 'Не удалось войти.'); return; }
     saveToken(data.token);
     saveUser(data.user);
     if (handoffToLauncher(data.token)) return;
@@ -1020,17 +1021,59 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     googleLoginDone(data);
   }
   function initGoogle() {
-    const wrap = q('authGoogleWrap');
+    const wrap = q('authOauthWrap');
     if (wrap) wrap.hidden = false;
+    const btn = q('authGoogleBtn');
+    if (btn) btn.addEventListener('click', () => {
+      setError(''); setNote('');
+      try {
+        const gsi = q('authGoogleGsi');
+        const inner = gsi && gsi.querySelector('div[role="button"], iframe');
+        if (inner) inner.click();
+      } catch (e) {}
+    });
     const s = document.createElement('script');
     s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.defer = true;
     s.onload = () => {
       try {
         window.google.accounts.id.initialize({ client_id: googleClientId, callback: onGoogleCredential });
-        window.google.accounts.id.renderButton(q('authGoogleBtn'), { theme: 'outline', size: 'large', text: 'continue_with', width: 300 });
+        window.google.accounts.id.renderButton(q('authGoogleGsi'), { theme: 'outline', size: 'large', text: 'continue_with', width: 300 });
       } catch (e) {}
     };
     document.head.appendChild(s);
+  }
+  let ghPollTimer = null;
+  function stopGhPoll() { if (ghPollTimer) { clearTimeout(ghPollTimer); ghPollTimer = null; } }
+  async function startGithubLogin() {
+    stopGhPoll();
+    setError(''); setNote('');
+    const box = q('authGithubBox');
+    if (box) box.hidden = false;
+    let start = null;
+    try { start = await api('/api/auth/github/device', { method: 'POST', body: JSON.stringify({}) }); } catch (e) { start = null; }
+    if (!start || !start.ok) {
+      if (box) box.hidden = true;
+      setError((start && start.error) || 'Вход через GitHub недоступен.');
+      return;
+    }
+    if (q('authGithubCode')) q('authGithubCode').textContent = start.userCode || '····';
+    const link = q('authGithubLink');
+    if (link) link.href = start.verificationUriComplete || start.verificationUri || 'https://github.com/login/device';
+    try { if (link) window.open(link.href, '_blank', 'noopener'); } catch (e) {}
+    const deviceCode = start.deviceCode;
+    const interval = Math.max(5, Number(start.interval) || 5) * 1000;
+    const expiresAt = Date.now() + (Number(start.expiresIn) || 900) * 1000;
+    const poll = async () => {
+      if (Date.now() > expiresAt) { stopGhPoll(); setError('Код устарел — нажми «GitHub» ещё раз.'); return; }
+      let r = null;
+      try { r = await api('/api/auth/github/device/poll', { method: 'POST', body: JSON.stringify({ deviceCode, client: 'site' }) }); } catch (e) { r = null; }
+      if (r && r.ok && r.token) { stopGhPoll(); if (box) box.hidden = true; googleLoginDone(r); return; }
+      if (r && r.pending) { ghPollTimer = setTimeout(poll, Math.max(5000, Number(r.interval) || 5) * 1000); return; }
+      stopGhPoll();
+      if (box) box.hidden = true;
+      setError((r && r.error) || 'Вход через GitHub не завершён.');
+    };
+    ghPollTimer = setTimeout(poll, interval);
   }
   (async () => {
     try {
@@ -1038,8 +1081,11 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       updateAdminBtn();
       const cfg = await api('/api/config');
       googleClientId = (cfg && cfg.googleClientId) || '';
+      if (cfg && cfg.githubEnabled) {
+        const wrap = q('authOauthWrap'); if (wrap) wrap.hidden = false;
+        const gb = q('authGithubBtn'); if (gb) gb.addEventListener('click', startGithubLogin);
+      }
       if (googleClientId) initGoogle();
-      if (cfg && cfg.githubEnabled) { const gw = q('authGithubWrap'); if (gw) gw.hidden = false; }
       try { if (window.VANTA_LOGIN_ERROR) { setMode('login'); openDialog(); setError(String(window.VANTA_LOGIN_ERROR)); } } catch (e) {}
     } catch (e) {}
   })();
@@ -1048,10 +1094,6 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     setMode('login');
     openDialog();
     setNote('Вход для загрузчика: Google, GitHub или почта — после входа токен вернётся в загрузчик.');
-    try {
-      const gb = q('authGithubBtn');
-      if (gb) gb.href = '/api/auth/github/start?vanta_launcher=' + launcherPort + '&vanta_state=' + encodeURIComponent(launcherState);
-    } catch (e) {}
     try { const existing = localStorage.getItem('vanta_token'); if (existing && handoffToLauncher(existing)) return; } catch (e) {}
   }
 
