@@ -254,31 +254,11 @@ function mailClosest(word, list, max) {
   }
   return bestD <= max ? best : null;
 }
-// Возвращает { message, suggestion } при опечатке/некорректном адресе, иначе null.
+// Возвращает { message, suggestion } при некорректном адресе, иначе null.
 function emailProblem(email) {
   const s = String(email || '').trim().toLowerCase();
-  const at = s.lastIndexOf('@');
-  const generic = { message: 'Вы неправильно ввели почту — проверьте адрес.', suggestion: null };
-  if (at < 1 || at === s.length - 1) return generic;
-  const name = s.slice(0, at), domain = s.slice(at + 1);
-  if (!EMAIL_RE.test(s)) {
-    const g = mailClosest(domain, MAIL_KNOWN, 2);
-    if (g) return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + name + '@' + g, suggestion: name + '@' + g };
-    return generic;
-  }
-  const dot = domain.lastIndexOf('.');
-  const host = domain.slice(0, dot), tld = domain.slice(dot + 1);
-  if (!MAIL_TLD_SET.has(tld)) {
-    const g = mailClosest(tld, MAIL_TLDS, 2) || 'com';
-    const sugg = name + '@' + host + '.' + g;
-    return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + sugg, suggestion: sugg };
-  }
-  if (!MAIL_KNOWN.includes(domain)) {
-    const g = mailClosest(host, MAIL_NAMES, 2);
-    if (g && g !== host) {
-      const sugg = name + '@' + g + '.' + tld;
-      return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + sugg, suggestion: sugg };
-    }
+  if (!s || !EMAIL_RE.test(s)) {
+    return { message: 'Почта введена неправильно. Пример: name@mail.ru', suggestion: null };
   }
   return null;
 }
@@ -937,24 +917,9 @@ const WEAK_PASSWORDS = new Set([
 // Возвращает текст проблемы или null, если пароль достаточно надёжный.
 function passwordProblem(pw) {
   const s = typeof pw === 'string' ? pw : '';
-  if (s.length < 10) return 'Пароль должен быть не короче 10 символов.';
+  if (s.length < 6) return 'Пароль должен быть не короче 6 символов.';
   if (s.length > 200) return 'Пароль слишком длинный (максимум 200 символов).';
-  if (!/[a-z]/.test(s)) return 'Добавь в пароль строчные латинские буквы (a–z).';
-  if (!/[A-Z]/.test(s)) return 'Добавь в пароль заглавные латинские буквы (A–Z).';
-  if (!/[0-9]/.test(s)) return 'Добавь в пароль хотя бы одну цифру.';
-  const hasSpecial = /[^A-Za-z0-9]/.test(s);
-  if (!hasSpecial && s.length < 14) return 'Добавь спецсимвол (! ? # $ % & - _) или сделай пароль длиннее 14 символов.';
   if (WEAK_PASSWORDS.has(s.toLowerCase())) return 'Такой пароль слишком простой — придумай другой.';
-  if (/(.)\1{2,}/.test(s)) return 'Слишком много одинаковых символов подряд (например aaa).';
-  const lower = s.toLowerCase();
-  for (const seq of ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm']) {
-    for (let i = 0; i + 4 <= seq.length; i++) {
-      const part = seq.slice(i, i + 4);
-      if (lower.includes(part) || lower.includes(part.split('').reverse().join(''))) {
-        return 'Нельзя использовать простые последовательности (1234, abcd, qwerty…).';
-      }
-    }
-  }
   return null;
 }
 
