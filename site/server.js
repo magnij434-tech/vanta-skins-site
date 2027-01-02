@@ -1007,12 +1007,16 @@ function ghRedirect(res, location) {
   res.end();
 }
 
-function handleGitHubStart(req, res) {
+function handleGitHubStart(req, res, url) {
   if (!ghClientId() || !ghClientSecret()) {
     return ghRedirect(res, '/?login_error=' + encodeURIComponent('Вход через GitHub пока не настроен на сервере.'));
   }
   const state = crypto.randomBytes(24).toString('hex');
-  GH_STATES.set(state, { exp: Date.now() + GH_STATE_TTL_MS });
+  // Если вход начался из загрузчика (страница открыта с ?vanta_launcher=ПОРТ),
+  // запоминаем порт и state, чтобы вернуть токен после возврата с GitHub.
+  const launcherPort = Math.floor(Number(url && url.searchParams.get('vanta_launcher') || 0)) || 0;
+  const launcherState = String((url && url.searchParams.get('vanta_state')) || '').slice(0, 200);
+  GH_STATES.set(state, { exp: Date.now() + GH_STATE_TTL_MS, launcherPort, launcherState });
   if (GH_STATES.size > 2000) {
     const now = Date.now();
     for (const [k, v] of GH_STATES) if (!v || v.exp < now) GH_STATES.delete(k);
@@ -1027,13 +1031,23 @@ function handleGitHubStart(req, res) {
 }
 
 async function handleGitHubCallback(req, res, url) {
-  const fail = (msg) => ghRedirect(res, '/?login_error=' + encodeURIComponent(msg));
+  let launcher = null;
+  const back = (params) => {
+    const q = new URLSearchParams(params);
+    if (launcher && launcher.launcherPort) {
+      q.set('vanta_launcher', String(launcher.launcherPort));
+      if (launcher.launcherState) q.set('vanta_state', launcher.launcherState);
+    }
+    return '/?' + q.toString();
+  };
+  const fail = (msg) => ghRedirect(res, back({ login_error: msg }));
   try {
     if (url.searchParams.get('error')) return fail('Вход через GitHub отменён.');
     const state = String(url.searchParams.get('state') || '');
     const saved = GH_STATES.get(state);
     GH_STATES.delete(state);
     if (!saved || saved.exp < Date.now()) return fail('Сессия входа через GitHub истекла. Попробуй ещё раз.');
+    launcher = saved;
     const code = String(url.searchParams.get('code') || '');
     if (!code) return fail('GitHub не выдал код входа.');
 
@@ -1095,7 +1109,7 @@ async function handleGitHubCallback(req, res, url) {
     const signed = signToken(user);
     audit(req, created ? 'github-register' : 'github-login', { email: maskEmail(email) });
     console.log('[vanta-site] github ' + (created ? 'register' : 'login') + ': ' + maskEmail(email));
-    return ghRedirect(res, '/?login_token=' + encodeURIComponent(signed.token));
+    return ghRedirect(res, back({ login_token: signed.token }));
   } catch (err) {
     console.error('[vanta-site] github oauth error:', err && err.message);
     return fail('Ошибка входа через GitHub. Попробуй ещё раз.');
@@ -2254,7 +2268,7 @@ const server = http.createServer(async (req, res) => {
                 });
       }
       if (pathname === '/api/auth/google' && method === 'POST') return await handleGoogleAuth(req, res);
-      if (pathname === '/api/auth/github/start' && method === 'GET') return handleGitHubStart(req, res);
+      if (pathname === '/api/auth/github/start' && method === 'GET') return handleGitHubStart(req, res, url);
       if (pathname === '/api/auth/github/callback' && method === 'GET') return await handleGitHubCallback(req, res, url);
       if (pathname === '/api/register' && method === 'POST') return await handleRegister(req, res);
       if (pathname === '/api/verify-email' && method === 'POST') return await handleVerifyEmail(req, res);

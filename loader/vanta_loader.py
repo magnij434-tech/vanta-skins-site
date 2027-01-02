@@ -105,6 +105,85 @@ def is_subscribed(user):
     return bool(sub.get("active"))
 
 
+def wait_browser_login(site, log, timeout=240):
+    """Вход через браузер: открывает сайт Vanta Skins, где доступны Google,
+    GitHub и обычная почта с паролем. После входа сайт сам вернёт токен на
+    локальный порт этого загрузчика. Возвращает (status, payload) как api()."""
+    import http.server
+    import secrets
+    import urllib.parse
+    import webbrowser
+
+    state = secrets.token_hex(16)
+    box = {"token": "", "event": threading.Event()}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(parsed.query)
+            if parsed.path != "/vanta-auth":
+                self.send_response(404)
+                self.end_headers()
+                return
+            if query.get("state", [""])[0] == state:
+                box["token"] = query.get("token", [""])[0]
+                box["event"].set()
+                text = "Вход выполнен. Вкладку можно закрыть и вернуться в загрузчик."
+            else:
+                text = "Ссылка входа устарела. Начни вход в загрузчике заново."
+            page = ("<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'>"
+                    "<title>Vanta Skins</title></head><body style='background:#0c0d13;color:#e8e9f2;"
+                    "font-family:Segoe UI,Arial,sans-serif;padding:40px'><h2>Vanta Skins</h2><p>"
+                    + text + "</p></body></html>").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = "%s/?vanta_launcher=%d&vanta_state=%s" % (site.rstrip("/"), port, state)
+    log("Открываю браузер для входа (Google / GitHub / почта)...")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    box["event"].wait(timeout)
+    try:
+        server.shutdown()
+    except Exception:
+        pass
+    token = box["token"]
+    if not token:
+        return 0, {"ok": False, "error": "Вход через браузер не завершён. Попробуй ещё раз."}
+    status, payload = me(site, token)
+    if status == 200 and isinstance(payload, dict):
+        payload["token"] = token
+    return status, payload
+
+
+def save_saved_token(token, email):
+    """Сохраняет токен входа в общий settings.json (как лаунчер), чтобы не
+    вводить почту и пароль заново."""
+    try:
+        settings = _read_json(SETTINGS_FILE)
+        if not isinstance(settings, dict):
+            settings = {}
+        settings["VantaAccountToken"] = token or ""
+        if email:
+            settings["VantaAccountEmail"] = email
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as fh:
+            json.dump(settings, fh, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
 # --------------------------------------------------------------------------
 # Мод: скачивание с сайта во временную папку (в mods не кладём)
 # --------------------------------------------------------------------------
@@ -595,6 +674,7 @@ def run_gui():
             if status == 200 and payload.get("token"):
                 state["token"] = payload["token"]
                 state["user"] = payload.get("user") or {}
+                save_saved_token(payload["token"], email)
                 sub = is_subscribed(state["user"])
                 log("Вход выполнен: %s" % email)
                 root.after(0, lambda: set_status(
@@ -605,6 +685,24 @@ def run_gui():
                 root.after(0, lambda: set_status("Почта не подтверждена — подтверди её на сайте", "#ffb454"))
             else:
                 log("Вход не удался: %s" % (payload.get("error") or status))
+        run_bg(task)
+
+    def do_browser_login():
+        site = site_entry.get().strip()
+        def task():
+            log("Вход через браузер: Google, GitHub или почта — выбери на сайте.")
+            status, payload = wait_browser_login(site, log)
+            if status == 200 and payload.get("token"):
+                state["token"] = payload["token"]
+                state["user"] = payload.get("user") or {}
+                save_saved_token(payload["token"], state["user"].get("email") or "")
+                sub = is_subscribed(state["user"])
+                log("Вход выполнен: %s" % (state["user"].get("email") or "аккаунт"))
+                root.after(0, lambda: set_status(
+                    "Подписка Vanta Skins активна" if sub else "Нет активной подписки — оформи на сайте",
+                    "#5ce08c" if sub else "#ffb454"))
+            else:
+                log(payload.get("error") or "Вход через браузер не удался.")
         run_bg(task)
 
     def do_inject():
@@ -639,6 +737,7 @@ def run_gui():
         return b
 
     add_button("Войти", do_login, primary=True)
+    add_button("Войти через браузер", do_browser_login)
     add_button("ИНЖЕКТ", do_inject, primary=True)
 
     status_label = tk.Label(frame, text="Войди в аккаунт и нажми «Инжект»", bg=bg, fg=muted, font=("Segoe UI", 9))

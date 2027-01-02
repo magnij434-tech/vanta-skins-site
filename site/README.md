@@ -70,6 +70,13 @@ node tools\make-key.mjs --lifetime --note "навсегда"
   моды (`%APPDATA%\Vanta\game`), временные файлы и манифесты модов/сборок (`GamePurge.cs`).
   Аккаунт и настройки остаются — после продления ключом всё скачивается заново.
 
+## Вход через Google и GitHub
+
+- Google: `VANTA_GOOGLE_CLIENT_ID` — Client ID из Google Cloud (OAuth client → Web application, Authorized JavaScript origins: `https://vanta-skins.onrender.com`).
+- GitHub: `VANTA_GITHUB_CLIENT_ID` и `VANTA_GITHUB_CLIENT_SECRET` — OAuth App (Homepage URL: `https://vanta-skins.onrender.com`, Authorization callback URL: `https://vanta-skins.onrender.com/api/auth/github/callback`).
+
+Пока переменных нет, кнопки входа через Google и GitHub на сайте скрыты.
+
 ## Письма с кодами
 
 Без настроек SMTP сервер работает в локальном режиме: письма пишутся в `data\outbox\*.txt`, а код
