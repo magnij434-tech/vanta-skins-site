@@ -188,9 +188,30 @@ def save_saved_token(token, email):
 # Мод: скачивание с сайта во временную папку (в mods не кладём)
 # --------------------------------------------------------------------------
 
+def find_cached_mod():
+    """Уже распакованный мод из прошлого запуска — чтобы не качать 52 МБ заново."""
+    if not VAULT_DIR.is_dir():
+        return None
+    jars = []
+    for p in VAULT_DIR.rglob("*.jar"):
+        try:
+            if p.is_file() and p.stat().st_size > 1048576:
+                jars.append(p)
+        except OSError:
+            pass
+    if not jars:
+        return None
+    return max(jars, key=lambda p: p.stat().st_mtime)
+
+
 def download_mod(site, token, log):
     """Качает мод у сайта (нужна активная подписка) в приватную папку со случайным именем.
     Возвращает путь к файлу — он подключается к Fabric через -Dfabric.addMods."""
+    cached = find_cached_mod()
+    if cached is not None:
+        log("Мод уже распакован — пропускаю загрузку (%.1f МБ)." % (cached.stat().st_size / 1048576.0))
+        return cached
+
     folder = VAULT_DIR / os.urandom(8).hex()
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / (os.urandom(8).hex() + ".jar")
@@ -525,6 +546,54 @@ def launch_minecraft(player_name=None, memory_mb=None, mc=DEFAULT_MC, log=print,
 # Инжект: проверить подписку -> скачать мод -> запустить игру
 # --------------------------------------------------------------------------
 
+def close_running_minecraft(log=print):
+    """Закрывает уже открытый Minecraft (из любого лаунчера).
+
+    Мод Vanta Skins подключается только при старте игры, поэтому старую сессию
+    закрываем и запускаем игру заново — мод сразу появляется в игре.
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        found = []
+
+        def _enum(hwnd, _lparam):
+            try:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                n = user32.GetWindowTextLengthW(hwnd)
+                if n <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                title = buf.value or ""
+                if "Minecraft" not in title:
+                    return True
+                pid = wintypes.DWORD(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                found.append((hwnd, pid.value, title))
+            except Exception:
+                pass
+            return True
+
+        proc_type = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows(proc_type(_enum), 0)
+        for hwnd, _pid, title in found:
+            log("Закрываю уже запущенный Minecraft: %s" % title)
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+        if found:
+            time.sleep(3)
+        return bool(found)
+    except Exception:
+        return False
+
+
 def inject(site, token, log=print):
     log("Проверка аккаунта и подписки...")
     status, payload = me(site, token)
@@ -538,9 +607,11 @@ def inject(site, token, log=print):
         raise RuntimeError("Нет активной подписки Vanta Skins. Оформи доступ или активируй ключ активации на сайте.")
     log("Подписка активна: %s" % (user.get("email") or ""))
 
-    if remove_mod_files():
-        log("Старый мод убран.")
     mod_jar = download_mod(site, token, log)
+
+    # Если Minecraft уже открыт — закрываем его, чтобы запустить игру сразу с модом.
+    if close_running_minecraft(log):
+        log("Старый Minecraft закрыт. Запускаю игру с модом Vanta Skins.")
 
     settings = {}
     if SETTINGS_FILE.is_file():
@@ -573,7 +644,8 @@ def inject(site, token, log=print):
             proc.wait()
         except Exception:
             pass
-        remove_mod_files()
+        # Мод не стираем: он лежит в приватной папке (не в mods) и переиспользуется,
+        # чтобы следующий инжект был мгновенным.
 
     import threading
     threading.Thread(target=_cleanup_after_exit, daemon=True).start()
