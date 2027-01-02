@@ -1588,6 +1588,31 @@ function downloadFetchHeaders(remoteUrl) {
   return headers;
 }
 
+// Для приватного GitHub-репозитория обычная ссылка на релиз не работает без авторизации,
+// поэтому берём файл через API GitHub (asset id) своим токеном.
+async function resolveGitHubAsset(remote) {
+  const token = (process.env.VANTA_DATA_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+  const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/(.+)$/i.exec(String(remote || ''));
+  if (!token || !m) return null;
+  const owner = m[1], repo = m[2], tag = decodeURIComponent(m[3]), name = decodeURIComponent(m[4]);
+  try {
+    const relRes = await fetch('https://api.github.com/repos/' + owner + '/' + repo + '/releases/tags/' + encodeURIComponent(tag), {
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'User-Agent': 'vanta-skins-site' },
+    });
+    if (!relRes.ok) return null;
+    const rel = await relRes.json().catch(() => null);
+    const asset = ((rel && rel.assets) || []).find((a) => a && a.name === name);
+    if (!asset || !asset.url) return null;
+    return {
+      url: asset.url,
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/octet-stream', 'User-Agent': 'vanta-skins-site' },
+    };
+  } catch (err) {
+    console.error('[vanta-site] github asset resolve error:', err && err.message);
+    return null;
+  }
+}
+
 async function handleDownloadFile(req, res, url) {
   const id = url.searchParams.get('t') || '';
   const ticket = readDownloadTicket(id);
@@ -1612,7 +1637,10 @@ async function handleDownloadFile(req, res, url) {
   const remote = (process.env[info.env] || '').trim();
   if (remote) {
     try {
-      const upstream = await fetch(remote, { redirect: 'follow', headers: downloadFetchHeaders(remote) });
+      const asset = await resolveGitHubAsset(remote);
+      const upstream = asset
+        ? await fetch(asset.url, { redirect: 'follow', headers: asset.headers })
+        : await fetch(remote, { redirect: 'follow', headers: downloadFetchHeaders(remote) });
       if (!upstream.ok || !upstream.body) throw new Error('HTTP ' + upstream.status);
       const headers = {
         'Content-Type': 'application/octet-stream',
