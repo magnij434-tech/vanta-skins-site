@@ -1,4 +1,4 @@
-﻿// Vanta Skins site + account API (zero dependencies: only Node.js built-ins).
+// Vanta Skins site + account API (zero dependencies: only Node.js built-ins).
 // Serves ./public/index.html and JSON API for accounts, email verification,
 // subscriptions / activation keys, launcher linking and gated launcher download.
 'use strict';
@@ -41,7 +41,7 @@ const CODE_RESEND_MS = 45 * 1000;
 const CODE_MAX_ATTEMPTS = 5;
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-// РќР°СЃС‚СЂРѕР№РєРё РїРѕС‡С‚С‹ РјРѕР¶РЅРѕ РїРѕР»РѕР¶РёС‚СЊ РІ data/mail.json (С‡С‚РѕР±С‹ РЅРµ РґРµСЂР¶Р°С‚СЊ РёС… РІ РїРµСЂРµРјРµРЅРЅС‹С… РѕРєСЂСѓР¶РµРЅРёСЏ):
+// Настройки почты можно положить в data/mail.json (чтобы не держать их в переменных окружения):
 // { "host": "smtp.gmail.com", "port": 465, "secure": 1, "user": "...", "pass": "...", "from": "..." }
 try {
   const mailCfgFile = path.join(DATA_DIR, 'mail.json');
@@ -61,14 +61,14 @@ try {
   console.error('[vanta-site] data/mail.json error:', err.message);
 }
 
-// РљСѓРґР° РїСЂРёСЃС‹Р»Р°С‚СЊ РїРёСЃСЊРјР° Рѕ РЅРѕРІС‹С… РІС…РѕРґР°С… РІ Р°РєРєР°СѓРЅС‚С‹ (С‡РµСЂРµР· Р·Р°РїСЏС‚СѓСЋ РјРѕР¶РЅРѕ РЅРµСЃРєРѕР»СЊРєРѕ).
+// Куда присылать письма о новых входах в аккаунты (через запятую можно несколько).
 const ADMIN_NOTIFY_TO = (process.env.VANTA_ADMIN_NOTIFY_EMAIL || 'magnij434@gmail.com').trim();
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-// ---------- Р¶СѓСЂРЅР°Р» СЃРѕР±С‹С‚РёР№ (Р»РѕРєР°Р»СЊРЅРѕ, data/logs/activity-Р“Р“Р“Р“-РњРњ-Р”Р”.log) ----------
-// Р’ Р¶СѓСЂРЅР°Р» РїРёС€СѓС‚СЃСЏ С‚РѕР»СЊРєРѕ СЃРѕР±С‹С‚РёРµ, РІСЂРµРјСЏ, IP, Р±СЂР°СѓР·РµСЂ/РєР»РёРµРЅС‚ Рё РћР‘Р•Р—Р›РР§Р•РќРќР«Р• РґР°РЅРЅС‹Рµ:
-// РїР°СЂРѕР»Рё, С‚РѕРєРµРЅС‹, РєРѕРґС‹ РёР· РїРёСЃРµРј, РєР»СЋС‡Рё Р°РєС‚РёРІР°С†РёРё Рё РїРѕР»РЅС‹Рµ РїРѕС‡С‚С‹/РЅРёРєРё С‚СѓРґР° РЅРµ РїРѕРїР°РґР°СЋС‚.
+// ---------- журнал событий (локально, data/logs/activity-ГГГГ-ММ-ДД.log) ----------
+// В журнал пишутся только событие, время, IP, браузер/клиент и ОБЕЗЛИЧЕННЫЕ данные:
+// пароли, токены, коды из писем, ключи активации и полные почты/ники туда не попадают.
 const LOG_DIR = path.join(DATA_DIR, 'logs');
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
@@ -101,7 +101,7 @@ function audit(req, event, details) {
     }, details || {});
     const day = new Date().toISOString().slice(0, 10);
     fs.appendFileSync(path.join(LOG_DIR, 'activity-' + day + '.log'), JSON.stringify(row) + '\n', 'utf8');
-  } catch (err) { /* Р¶СѓСЂРЅР°Р» РЅРµ РґРѕР»Р¶РµРЅ Р»РѕРјР°С‚СЊ Р·Р°РїСЂРѕСЃ */ }
+  } catch (err) { /* журнал не должен ломать запрос */ }
 }
 function readAudit(limit) {
   const max = Math.max(1, Math.min(2000, Number(limit) || 200));
@@ -113,13 +113,13 @@ function readAudit(limit) {
     try { text = fs.readFileSync(path.join(LOG_DIR, f), 'utf8'); } catch (err) { continue; }
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
-      try { rows.push(JSON.parse(line)); } catch (err) { /* Р±РёС‚Р°СЏ СЃС‚СЂРѕРєР° */ }
+      try { rows.push(JSON.parse(line)); } catch (err) { /* битая строка */ }
     }
   }
   return rows.slice(-max);
 }
 
-// Р—Р°С‰РёС‚Р° РѕС‚ РїРµСЂРµР±РѕСЂР° РїР°СЂРѕР»СЏ: 10 РЅРµСѓРґР°С‡ Р·Р° 10 РјРёРЅСѓС‚ РЅР° РїР°СЂСѓ IP+РїРѕС‡С‚Р° -> РїР°СѓР·Р°.
+// Защита от перебора пароля: 10 неудач за 10 минут на пару IP+почта -> пауза.
 const LOGIN_FAILS = new Map();
 const LOGIN_FAIL_LIMIT = 10;
 const LOGIN_FAIL_WINDOW_MS = 10 * 60 * 1000;
@@ -157,7 +157,7 @@ function writeJsonAtomic(file, value) {
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
   fs.renameSync(tmp, file);
-  try { require('./datasync').touch(file); } catch (err) { /* СЃРёРЅС…СЂРѕРЅРёР·Р°С†РёСЏ РЅРµ РѕР±СЏР·Р°С‚РµР»СЊРЅР° */ }
+  try { require('./datasync').touch(file); } catch (err) { /* синхронизация не обязательна */ }
 }
 function readAccounts() {
   return readJsonArray(ACCOUNTS_FILE).map(normalizeAccount).filter(Boolean);
@@ -222,7 +222,7 @@ function clean(s, max) {
 function normalizeEmail(v) { return clean(v, 254).toLowerCase(); }
 function validEmail(email) { return email.length >= 5 && email.length <= 254 && EMAIL_RE.test(email); }
 
-// ---------- РїСЂРѕРІРµСЂРєР° РѕРїРµС‡Р°С‚РѕРє РІ РїРѕС‡С‚Рµ (gmail.con, gmial.com Рё С‚.Рї.) ----------
+// ---------- проверка опечаток в почте (gmail.con, gmial.com и т.п.) ----------
 const MAIL_TLDS = ('com ru net org info io me co pro biz tv cc app dev xyz online site store shop tech cloud space ' +
   'live life world email club team fun vip icu top eu de fr it es pl tr uk us ca su by kz ua uz kg ge az am md lt lv ' +
   'ee fi se no dk nl be ch at cz sk hu ro bg gr pt ie is il ae sa eg za br mx ar cl pe in cn jp kr id my sg th vn ' +
@@ -254,16 +254,16 @@ function mailClosest(word, list, max) {
   }
   return bestD <= max ? best : null;
 }
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ { message, suggestion } РїСЂРё РѕРїРµС‡Р°С‚РєРµ/РЅРµРєРѕСЂСЂРµРєС‚РЅРѕРј Р°РґСЂРµСЃРµ, РёРЅР°С‡Рµ null.
+// Возвращает { message, suggestion } при опечатке/некорректном адресе, иначе null.
 function emailProblem(email) {
   const s = String(email || '').trim().toLowerCase();
   const at = s.lastIndexOf('@');
-  const generic = { message: 'Р’С‹ РЅРµРїСЂР°РІРёР»СЊРЅРѕ РІРІРµР»Рё РїРѕС‡С‚Сѓ вЂ” РїСЂРѕРІРµСЂСЊС‚Рµ Р°РґСЂРµСЃ.', suggestion: null };
+  const generic = { message: 'Вы неправильно ввели почту — проверьте адрес.', suggestion: null };
   if (at < 1 || at === s.length - 1) return generic;
   const name = s.slice(0, at), domain = s.slice(at + 1);
   if (!EMAIL_RE.test(s)) {
     const g = mailClosest(domain, MAIL_KNOWN, 2);
-    if (g) return { message: 'Р’С‹ РЅРµРїСЂР°РІРёР»СЊРЅРѕ РІРІРµР»Рё РїРѕС‡С‚Сѓ вЂ” РІРѕР·РјРѕР¶РЅРѕ, РІС‹ РёРјРµР»Рё РІ РІРёРґСѓ ' + name + '@' + g, suggestion: name + '@' + g };
+    if (g) return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + name + '@' + g, suggestion: name + '@' + g };
     return generic;
   }
   const dot = domain.lastIndexOf('.');
@@ -271,13 +271,13 @@ function emailProblem(email) {
   if (!MAIL_TLD_SET.has(tld)) {
     const g = mailClosest(tld, MAIL_TLDS, 2) || 'com';
     const sugg = name + '@' + host + '.' + g;
-    return { message: 'Р’С‹ РЅРµРїСЂР°РІРёР»СЊРЅРѕ РІРІРµР»Рё РїРѕС‡С‚Сѓ вЂ” РІРѕР·РјРѕР¶РЅРѕ, РІС‹ РёРјРµР»Рё РІ РІРёРґСѓ ' + sugg, suggestion: sugg };
+    return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + sugg, suggestion: sugg };
   }
   if (!MAIL_KNOWN.includes(domain)) {
     const g = mailClosest(host, MAIL_NAMES, 2);
     if (g && g !== host) {
       const sugg = name + '@' + g + '.' + tld;
-      return { message: 'Р’С‹ РЅРµРїСЂР°РІРёР»СЊРЅРѕ РІРІРµР»Рё РїРѕС‡С‚Сѓ вЂ” РІРѕР·РјРѕР¶РЅРѕ, РІС‹ РёРјРµР»Рё РІ РІРёРґСѓ ' + sugg, suggestion: sugg };
+      return { message: 'Вы неправильно ввели почту — возможно, вы имели в виду ' + sugg, suggestion: sugg };
     }
   }
   return null;
@@ -317,7 +317,7 @@ function verifyToken(token, accounts) {
   const user = accounts.find((u) => u.id === data.sub) || null;
   if (!user || !user.emailVerified) return null;
   if (user.banned) return null;
-  // РћС‚Р·С‹РІ СЃРµСЃСЃРёР№: РІС‹С…РѕРґ Рё СЃРјРµРЅР° РїР°СЂРѕР»СЏ РјРµРЅСЏСЋС‚ tokenEpoch, СЃС‚Р°СЂС‹Рµ С‚РѕРєРµРЅС‹ РїРµСЂРµСЃС‚Р°СЋС‚ СЂР°Р±РѕС‚Р°С‚СЊ.
+  // Отзыв сессий: выход и смена пароля меняют tokenEpoch, старые токены перестают работать.
   if ((data.ver || '') !== (user.tokenEpoch || '')) return null;
   return user;
 }
@@ -350,10 +350,10 @@ function initAdmin() {
   if (rec && typeof rec.salt === 'string' && typeof rec.passHash === 'string') adminAuth = rec;
   const envPass = (process.env.VANTA_ADMIN_PASSWORD || '').trim();
   if (envPass) {
-    // РџРµСЂРµРјРµРЅРЅР°СЏ РѕРєСЂСѓР¶РµРЅРёСЏ Р·Р°РґР°С‘С‚ РїР°СЂРѕР»СЊ РўРћР›Р¬РљРћ РїСЂРё РїРµСЂРІРѕРј Р·Р°РїСѓСЃРєРµ (РєРѕРіРґР° С„Р°Р№Р»Р° РµС‰С‘ РЅРµС‚).
-    // Р•СЃР»Рё РїР°СЂРѕР»СЊ СѓР¶Рµ СЃРѕС…СЂР°РЅС‘РЅ вЂ” РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РѕРЅ, РїРѕСЌС‚РѕРјСѓ СЃРјРµРЅР° РїР°СЂРѕР»СЏ РІ РїСЂРѕС„РёР»Рµ РЅРµ СЃР±СЂР°СЃС‹РІР°РµС‚СЃСЏ.
-    if (!adminAuth) { saveAdminPassword(envPass); console.log('[vanta-site] admin: РїР°СЂРѕР»СЊ РёР· VANTA_ADMIN_PASSWORD (РїРµСЂРІС‹Р№ Р·Р°РїСѓСЃРє), РїР°РЅРµР»СЊ /admin'); return; }
-    console.log('[vanta-site] admin: РїР°СЂРѕР»СЊ РёР· ' + ADMIN_FILE + ', РїР°РЅРµР»СЊ /admin');
+    // Переменная окружения задаёт пароль ТОЛЬКО при первом запуске (когда файла ещё нет).
+    // Если пароль уже сохранён — используется он, поэтому смена пароля в профиле не сбрасывается.
+    if (!adminAuth) { saveAdminPassword(envPass); console.log('[vanta-site] admin: пароль из VANTA_ADMIN_PASSWORD (первый запуск), панель /admin'); return; }
+    console.log('[vanta-site] admin: пароль из ' + ADMIN_FILE + ', панель /admin');
     return;
   }
   if (!adminAuth) {
@@ -361,13 +361,13 @@ function initAdmin() {
     saveAdminPassword(pass);
     const note = path.join(DATA_DIR, 'admin-password.txt');
     try { fs.writeFileSync(note, pass + '\n', { mode: 0o600 }); } catch (err) { /* ignore */ }
-    console.log('[vanta-site] admin: РїР°СЂРѕР»СЊ СЃРіРµРЅРµСЂРёСЂРѕРІР°РЅ Рё Р·Р°РїРёСЃР°РЅ РІ ' + note);
+    console.log('[vanta-site] admin: пароль сгенерирован и записан в ' + note);
     return;
   }
-  console.log('[vanta-site] admin: РїР°РЅРµР»СЊ /admin (РїР°СЂРѕР»СЊ РІ ' + ADMIN_FILE + ')');
+  console.log('[vanta-site] admin: панель /admin (пароль в ' + ADMIN_FILE + ')');
 }
 
-// РЎРїРёСЃРѕРє Р°РєРєР°СѓРЅС‚РѕРІ СЃ РґРѕСЃС‚СѓРїРѕРј Рє Р°РґРјРёРЅРєРµ: РЅРёРє РёР»Рё РїРѕС‡С‚Р° (РЅР°РїСЂРёРјРµСЂ "dalkich" РёР»Рё dalkich@mail.ru).
+// Список аккаунтов с доступом к админке: ник или почта (например "dalkich" или dalkich@mail.ru).
 function readAdminList() {
   const out = [];
   for (const r of readJsonArray(ADMINS_FILE)) {
@@ -414,7 +414,7 @@ function verifyAdminToken(token) {
   if (!data || data.role !== 'admin' || typeof data.exp !== 'number' || data.exp <= Date.now()) return null;
   return data;
 }
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ { kind: 'password' } РґР»СЏ РјР°СЃС‚РµСЂ-РїР°СЂРѕР»СЏ РёР»Рё { kind: 'account', email } РґР»СЏ Р°РґРјРёРЅР°-Р°РєРєР°СѓРЅС‚Р°.
+// Возвращает { kind: 'password' } для мастер-пароля или { kind: 'account', email } для админа-аккаунта.
 function adminSession(req) {
   const data = verifyAdminToken(bearer(req));
   if (!data) return null;
@@ -426,7 +426,7 @@ function adminSession(req) {
 function requireAdmin(req, res) {
   const session = adminSession(req);
   if (session) return session;
-  sendJson(res, 401, { ok: false, code: 'ADMIN_AUTH_REQUIRED', error: 'РќСѓР¶РµРЅ РІС…РѕРґ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР°.' });
+  sendJson(res, 401, { ok: false, code: 'ADMIN_AUTH_REQUIRED', error: 'Нужен вход администратора.' });
   return false;
 }
 
@@ -434,16 +434,16 @@ function requireAdmin(req, res) {
 function entitlementOf(u) {
   const sub = u && u.subscription ? u.subscription : null;
   if (!sub || !sub.active) {
-    return { active: false, expired: false, lifetime: false, expiresAt: null, activatedAt: null, source: null, label: 'РџРѕРґРїРёСЃРєР° Vanta Skins РЅРµ Р°РєС‚РёРІРЅР°' };
+    return { active: false, expired: false, lifetime: false, expiresAt: null, activatedAt: null, source: null, label: 'Подписка Vanta Skins не активна' };
   }
   if (sub.lifetime) {
-    return { active: true, expired: false, lifetime: true, expiresAt: null, activatedAt: sub.activatedAt || null, source: sub.source || null, label: 'РџРѕРґРїРёСЃРєР° Vanta Skins: РЅР°РІСЃРµРіРґР°' };
+    return { active: true, expired: false, lifetime: true, expiresAt: null, activatedAt: sub.activatedAt || null, source: sub.source || null, label: 'Подписка Vanta Skins: навсегда' };
   }
   const ms = sub.expiresAt ? Date.parse(sub.expiresAt) : NaN;
   if (!Number.isFinite(ms) || ms <= Date.now()) {
-    return { active: false, expired: true, lifetime: false, expiresAt: sub.expiresAt || null, activatedAt: sub.activatedAt || null, source: sub.source || null, label: 'РџРѕРґРїРёСЃРєР° Vanta Skins РёСЃС‚РµРєР»Р°' };
+    return { active: false, expired: true, lifetime: false, expiresAt: sub.expiresAt || null, activatedAt: sub.activatedAt || null, source: sub.source || null, label: 'Подписка Vanta Skins истекла' };
   }
-  return { active: true, expired: false, lifetime: false, expiresAt: sub.expiresAt, activatedAt: sub.activatedAt || null, source: sub.source || null, label: 'РџРѕРґРїРёСЃРєР° Vanta Skins Р°РєС‚РёРІРЅР°' };
+  return { active: true, expired: false, lifetime: false, expiresAt: sub.expiresAt, activatedAt: sub.activatedAt || null, source: sub.source || null, label: 'Подписка Vanta Skins активна' };
 }
 
 function applySubscription(user, opts) {
@@ -455,7 +455,7 @@ function applySubscription(user, opts) {
   const lifetime = !!(opts && opts.lifetime);
   const days = Math.max(1, Math.round(Number(opts && opts.days) || 30));
   if (currentActive && sub.lifetime) {
-    // Already lifetime вЂ” never downgrade, just refresh metadata.
+    // Already lifetime — never downgrade, just refresh metadata.
     sub.lastActivatedAt = nowIso();
     user.subscription = sub;
     user.plan = 'skins';
@@ -480,7 +480,7 @@ function applySubscription(user, opts) {
   user.plan = 'skins';
 }
 
-// ---------- С‚РµР»РµРіСЂР°Рј-Р±РѕС‚: РїСЂРёРІСЏР·РєР° Р°РєРєР°СѓРЅС‚Р° Рё РѕС‚РїСЂР°РІРєР° РєРѕРґРѕРІ РІ С‡Р°С‚ ----------
+// ---------- телеграм-бот: привязка аккаунта и отправка кодов в чат ----------
 const TG_TOKEN = (process.env.VANTA_TG_TOKEN || '').trim();
 const TG_API = (process.env.VANTA_TG_API || 'https://api.telegram.org').trim().replace(/\/+$/, '');
 const TG_LINKS_FILE = path.join(DATA_DIR, 'tg-links.json');
@@ -511,22 +511,22 @@ async function linkTelegramChat(token, msg) {
   const links = readTgLinks();
   const row = links.find((l) => l && l.token === clean && Number(l.expiresAt) > Date.now());
   if (!row) {
-    await tgBot.sendChat(msg.chatId, 'РљРѕРґ РЅРµ РЅР°Р№РґРµРЅ РёР»Рё РёСЃС‚С‘Рє. РћС‚РєСЂРѕР№ РїСЂРѕС„РёР»СЊ РЅР° СЃР°Р№С‚Рµ в†’ В«РџСЂРёРІСЏР·Р°С‚СЊ TelegramВ» вЂ” Рё РїРѕР»СѓС‡Рё РЅРѕРІС‹Р№ РєРѕРґ.');
+    await tgBot.sendChat(msg.chatId, 'Код не найден или истёк. Открой профиль на сайте → «Привязать Telegram» — и получи новый код.');
     return;
   }
   const accounts = readAccounts();
   const user = accounts.find((u) => u.id === row.userId);
   if (!user) {
-    await tgBot.sendChat(msg.chatId, 'РђРєРєР°СѓРЅС‚ РЅРµ РЅР°Р№РґРµРЅ. Р—Р°РїСЂРѕСЃРё РЅРѕРІС‹Р№ РєРѕРґ РІ РїСЂРѕС„РёР»Рµ РЅР° СЃР°Р№С‚Рµ.');
+    await tgBot.sendChat(msg.chatId, 'Аккаунт не найден. Запроси новый код в профиле на сайте.');
     return;
   }
   user.telegram = { chatId: String(msg.chatId), username: msg.username || null, linkedAt: nowIso() };
   writeAccounts(accounts);
   writeTgLinks(links.filter((l) => l !== row));
   const hi = maskEmail(user.email);
-  console.log('[vanta-site] Telegram linked: ' + hi + ' chat ' + String(msg.chatId).slice(0, 6) + 'вЂ¦');
-  audit(null, 'telegram-linked', { email: hi, chat: String(msg.chatId).slice(0, 6) + 'вЂ¦' });
-  await tgBot.sendChat(msg.chatId, 'Р“РѕС‚РѕРІРѕ! РђРєРєР°СѓРЅС‚ ' + user.email.replace(/^(.{2}).*(@.*)$/, '$1***$2') + ' РїСЂРёРІСЏР·Р°РЅ Рє СЌС‚РѕРјСѓ С‡Р°С‚Сѓ.\nРўРµРїРµСЂСЊ РєРѕРґС‹ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёСЏ Рё СЃРјРµРЅР° РїРѕС‡С‚С‹ РїСЂРёС…РѕРґСЏС‚ СЃСЋРґР°.');
+  console.log('[vanta-site] Telegram linked: ' + hi + ' chat ' + String(msg.chatId).slice(0, 6) + '…');
+  audit(null, 'telegram-linked', { email: hi, chat: String(msg.chatId).slice(0, 6) + '…' });
+  await tgBot.sendChat(msg.chatId, 'Готово! Аккаунт ' + user.email.replace(/^(.{2}).*(@.*)$/, '$1***$2') + ' привязан к этому чату.\nТеперь коды подтверждения и смена почты приходят сюда.');
 }
 
 async function onTelegramMessage(msg) {
@@ -536,51 +536,51 @@ async function onTelegramMessage(msg) {
   const arg = parts.slice(1).join(' ').trim();
   if (command === '/start' && arg) return void linkTelegramChat(arg, msg);
   if (command === '/link') {
-    if (!arg) return void await tgBot.sendChat(msg.chatId, 'Р¤РѕСЂРјР°С‚: /link РљРћР” вЂ” РєРѕРґ РёР· РїСЂРѕС„РёР»СЏ РЅР° СЃР°Р№С‚Рµ (В«РџСЂРёРІСЏР·Р°С‚СЊ TelegramВ»).');
+    if (!arg) return void await tgBot.sendChat(msg.chatId, 'Формат: /link КОД — код из профиля на сайте («Привязать Telegram»).');
     return void linkTelegramChat(arg, msg);
   }
   if (command === '/start') {
-    return void await tgBot.sendChat(msg.chatId, 'РџСЂРёРІРµС‚! Р­С‚Рѕ Р±РѕС‚ Vanta Skins.\nР§С‚РѕР±С‹ РїСЂРёРІСЏР·Р°С‚СЊ Р°РєРєР°СѓРЅС‚: РѕС‚РєСЂРѕР№ РЅР° СЃР°Р№С‚Рµ РїСЂРѕС„РёР»СЊ в†’ В«РџСЂРёРІСЏР·Р°С‚СЊ TelegramВ» в†’ РЅР°Р¶РјРё РєРЅРѕРїРєСѓ-СЃСЃС‹Р»РєСѓ. РР»Рё РѕС‚РїСЂР°РІСЊ СЃСЋРґР°: /link РљРћР”');
+    return void await tgBot.sendChat(msg.chatId, 'Привет! Это бот Vanta Skins.\nЧтобы привязать аккаунт: открой на сайте профиль → «Привязать Telegram» → нажми кнопку-ссылку. Или отправь сюда: /link КОД');
   }
   if (command === '/status') {
     const user = readAccounts().find((u) => u.telegram && u.telegram.chatId === String(msg.chatId));
-    if (!user) return void await tgBot.sendChat(msg.chatId, 'Р­С‚РѕС‚ С‡Р°С‚ РЅРµ РїСЂРёРІСЏР·Р°РЅ Рє Р°РєРєР°СѓРЅС‚Сѓ. РќР°РїРёС€Рё /start.');
-    return void await tgBot.sendChat(msg.chatId, 'Р§Р°С‚ РїСЂРёРІСЏР·Р°РЅ Рє Р°РєРєР°СѓРЅС‚Сѓ ' + maskEmail(user.email) + (user.telegram.linkedAt ? '\nРЎ ' + user.telegram.linkedAt : ''));
+    if (!user) return void await tgBot.sendChat(msg.chatId, 'Этот чат не привязан к аккаунту. Напиши /start.');
+    return void await tgBot.sendChat(msg.chatId, 'Чат привязан к аккаунту ' + maskEmail(user.email) + (user.telegram.linkedAt ? '\nС ' + user.telegram.linkedAt : ''));
   }
   if (command === '/unlink') {
     const accounts = readAccounts();
     const user = accounts.find((u) => u.telegram && u.telegram.chatId === String(msg.chatId));
-    if (!user) return void await tgBot.sendChat(msg.chatId, 'Р­С‚РѕС‚ С‡Р°С‚ РЅРµ РїСЂРёРІСЏР·Р°РЅ.');
+    if (!user) return void await tgBot.sendChat(msg.chatId, 'Этот чат не привязан.');
     user.telegram = null;
     writeAccounts(accounts);
     audit(null, 'telegram-unlinked', { email: maskEmail(user.email) });
-    return void await tgBot.sendChat(msg.chatId, 'Р§Р°С‚ РѕС‚РІСЏР·Р°РЅ РѕС‚ Р°РєРєР°СѓРЅС‚Р°. РљРѕРґС‹ СЃРЅРѕРІР° Р±СѓРґСѓС‚ РїСЂРёС…РѕРґРёС‚СЊ РЅР° РїРѕС‡С‚Сѓ.');
+    return void await tgBot.sendChat(msg.chatId, 'Чат отвязан от аккаунта. Коды снова будут приходить на почту.');
   }
   if (command === '/logs' || command === '/users' || command === '/stats' || command === '/help') {
     return void await handleTelegramAdminCommand(command, arg, msg);
   }
-  await tgBot.sendChat(msg.chatId, 'РќРµ РїРѕРЅСЏР» РєРѕРјР°РЅРґСѓ. Р”РѕСЃС‚СѓРїРЅРѕ: /start, /link РљРћР”, /status, /unlink, /help');
+  await tgBot.sendChat(msg.chatId, 'Не понял команду. Доступно: /start, /link КОД, /status, /unlink, /help');
 }
 
-// РђРґРјРёРЅ-РєРѕРјР°РЅРґС‹ Р±РѕС‚Р°: С‡Р°С‚ РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ РїСЂРёРІСЏР·Р°РЅ Рє Р°РєРєР°СѓРЅС‚Сѓ РёР· admins.json.
+// Админ-команды бота: чат должен быть привязан к аккаунту из admins.json.
 async function handleTelegramAdminCommand(command, arg, msg) {
   if (command === '/help') {
     return tgBot.sendChat(msg.chatId, [
-      'РљРѕРјР°РЅРґС‹ Р±РѕС‚Р° Vanta Skins:',
-      '/start вЂ” РєР°Рє РїСЂРёРІСЏР·Р°С‚СЊ Р°РєРєР°СѓРЅС‚',
-      '/link РљРћР” вЂ” РїСЂРёРІСЏР·Р°С‚СЊ СЌС‚РѕС‚ С‡Р°С‚ Рє Р°РєРєР°СѓРЅС‚Сѓ',
-      '/status вЂ” РєР°РєРѕР№ Р°РєРєР°СѓРЅС‚ РїСЂРёРІСЏР·Р°РЅ',
-      '/unlink вЂ” РѕС‚РІСЏР·Р°С‚СЊ С‡Р°С‚',
+      'Команды бота Vanta Skins:',
+      '/start — как привязать аккаунт',
+      '/link КОД — привязать этот чат к аккаунту',
+      '/status — какой аккаунт привязан',
+      '/unlink — отвязать чат',
       '',
-      'Р”Р»СЏ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР° (С‡Р°С‚ РїСЂРёРІСЏР·Р°РЅ Рє Р°РґРјРёРЅ-Р°РєРєР°СѓРЅС‚Сѓ):',
-      '/logs [N] вЂ” РїРѕСЃР»РµРґРЅРёРµ N СЃРѕР±С‹С‚РёР№ Р¶СѓСЂРЅР°Р»Р° (РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ 20)',
-      '/users вЂ” СЃРІРѕРґРєР° РїРѕ Р°РєРєР°СѓРЅС‚Р°Рј Рё РїРѕРґРїРёСЃРєР°Рј',
+      'Для администратора (чат привязан к админ-аккаунту):',
+      '/logs [N] — последние N событий журнала (по умолчанию 20)',
+      '/users — сводка по аккаунтам и подпискам',
     ].join('\n'));
   }
   const accounts = readAccounts();
   const user = accounts.find((u) => u.telegram && u.telegram.chatId === String(msg.chatId));
   if (!user || !isAdminAccount(user)) {
-    return tgBot.sendChat(msg.chatId, 'РљРѕРјР°РЅРґР° С‚РѕР»СЊРєРѕ РґР»СЏ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР°. РџСЂРёРІСЏР¶Рё С‡Р°С‚ Рє Р°РґРјРёРЅ-Р°РєРєР°СѓРЅС‚Сѓ С‡РµСЂРµР· РїСЂРѕС„РёР»СЊ РЅР° СЃР°Р№С‚Рµ.');
+    return tgBot.sendChat(msg.chatId, 'Команда только для администратора. Привяжи чат к админ-аккаунту через профиль на сайте.');
   }
   if (command === '/users' || command === '/stats') {
     const now = Date.now();
@@ -588,19 +588,19 @@ async function handleTelegramAdminCommand(command, arg, msg) {
     const verified = accounts.filter((u) => u.emailVerified).length;
     const fresh = accounts.filter((u) => Date.parse(u.createdAt || 0) > now - 24 * 3600 * 1000).length;
     return tgBot.sendChat(msg.chatId, [
-      'РђРєРєР°СѓРЅС‚С‹ Vanta Skins',
-      'РІСЃРµРіРѕ: ' + accounts.length,
-      'СЃ РїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅРѕР№ РїРѕС‡С‚РѕР№: ' + verified,
-      'СЃ Р°РєС‚РёРІРЅРѕР№ РїРѕРґРїРёСЃРєРѕР№: ' + active,
-      'РЅРѕРІС‹С… Р·Р° 24 С‡: ' + fresh,
-      'РєР»СЋС‡РµР№: ' + readKeys().length,
-      'СЃРєСЂРёРїС‚РѕРІ РІС‹РґР°РЅРѕ: ' + (Array.isArray(readScripts()) ? readScripts().length : 0),
+      'Аккаунты Vanta Skins',
+      'всего: ' + accounts.length,
+      'с подтверждённой почтой: ' + verified,
+      'с активной подпиской: ' + active,
+      'новых за 24 ч: ' + fresh,
+      'ключей: ' + readKeys().length,
+      'скриптов выдано: ' + (Array.isArray(readScripts()) ? readScripts().length : 0),
     ].join('\n'));
   }
   const limit = Math.max(1, Math.min(40, Number(arg) || 20));
   const rows = readAudit(limit);
   const text = rows.map(formatAuditRow).join('\n');
-  return tgBot.sendChat(msg.chatId, 'Р–СѓСЂРЅР°Р» СЃРѕР±С‹С‚РёР№ (РїРѕСЃР»РµРґРЅРёРµ ' + rows.length + '):\n' + (text || 'РїРѕРєР° РїСѓСЃС‚Рѕ'));
+  return tgBot.sendChat(msg.chatId, 'Журнал событий (последние ' + rows.length + '):\n' + (text || 'пока пусто'));
 }
 
 function formatAuditRow(r) {
@@ -638,8 +638,8 @@ function startTelegramBot() {
 async function handleTelegramLink(req, res) {
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РЎРµСЃСЃРёСЏ РёСЃС‚РµРєР»Р° вЂ” РІРѕР№РґРё СЃРЅРѕРІР°.' });
-  if (!tgBot) return sendJson(res, 400, { ok: false, code: 'TG_NOT_CONFIGURED', error: 'РўРµР»РµРіСЂР°Рј-Р±РѕС‚ РЅРµ РЅР°СЃС‚СЂРѕРµРЅ РЅР° СЃРµСЂРІРµСЂРµ: РЅСѓР¶РµРЅ VANTA_TG_TOKEN.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
+  if (!tgBot) return sendJson(res, 400, { ok: false, code: 'TG_NOT_CONFIGURED', error: 'Телеграм-бот не настроен на сервере: нужен VANTA_TG_TOKEN.' });
   const token = crypto.randomBytes(9).toString('hex');
   const links = readTgLinks().filter((l) => l && Number(l.expiresAt) > Date.now());
   links.push({ token, userId: user.id, createdAt: nowIso(), expiresAt: Date.now() + TG_LINK_TTL_MS });
@@ -653,15 +653,15 @@ async function handleTelegramLink(req, res) {
     url: tgDeepLink(token),
     expiresInMinutes: Math.round(TG_LINK_TTL_MS / 60000),
     instruction: tgBotUsername
-      ? 'РћС‚РєСЂРѕР№ Р±РѕС‚Р° @' + tgBotUsername + ' РїРѕ СЃСЃС‹Р»РєРµ РЅРёР¶Рµ Рё РЅР°Р¶РјРё В«StartВ», Р»РёР±Рѕ РѕС‚РїСЂР°РІСЊ Р±РѕС‚Сѓ: /link ' + token
-      : 'РћС‚РїСЂР°РІСЊ Р±РѕС‚Сѓ СЃРѕРѕР±С‰РµРЅРёРµ: /link ' + token,
+      ? 'Открой бота @' + tgBotUsername + ' по ссылке ниже и нажми «Start», либо отправь боту: /link ' + token
+      : 'Отправь боту сообщение: /link ' + token,
   });
 }
 
 async function handleTelegramUnlink(req, res) {
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РЎРµСЃСЃРёСЏ РёСЃС‚РµРєР»Р° вЂ” РІРѕР№РґРё СЃРЅРѕРІР°.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
   user.telegram = null;
   writeAccounts(accounts);
   audit(req, 'telegram-unlinked', { email: maskEmail(user.email) });
@@ -674,7 +674,7 @@ function publicUser(u) {
     id: u.id,
     email: u.email,
     plan: ent.active ? 'skins' : 'free',
-    planLabel: ent.active ? 'Vanta Skins' : 'Р‘РµР· РїРѕРґРїРёСЃРєРё',
+    planLabel: ent.active ? 'Vanta Skins' : 'Без подписки',
     emailVerified: !!u.emailVerified,
     emailVerifiedAt: u.emailVerifiedAt || null,
     pendingEmail: u.emailChange && u.emailChange.newEmail ? u.emailChange.newEmail : null,
@@ -710,7 +710,7 @@ function publicUser(u) {
   };
 }
 
-// ---------- РёСЃС‚РѕСЂРёСЏ РІС…РѕРґРѕРІ (СЃРѕС…СЂР°РЅСЏРµС‚СЃСЏ РІ accounts.json) ----------
+// ---------- история входов (сохраняется в accounts.json) ----------
 function recordLogin(req, user, body) {
   const client = (clean(body && body.client, 24) || 'web').toLowerCase();
   const entry = {
@@ -729,29 +729,29 @@ function recordLogin(req, user, body) {
   return entry;
 }
 
-// РџРёСЃСЊРјРѕ РІР»Р°РґРµР»СЊС†Сѓ СЃР°Р№С‚Р° Рѕ РєР°Р¶РґРѕРј РЅРѕРІРѕРј РІС…РѕРґРµ РІ Р°РєРєР°СѓРЅС‚ (РІС…РѕРґС‹ РІРёРґРЅС‹ РІ Р°РґРјРёРЅРєРµ,
-// РЅРѕ РїРёСЃСЊРјРѕ РїСЂРёС…РѕРґРёС‚ СЃСЂР°Р·Сѓ: РїРѕС‡С‚Р°, РІСЂРµРјСЏ, IP, СѓСЃС‚СЂРѕР№СЃС‚РІРѕ Рё РїСЂРёР·РЅР°Рє РЅРѕРІРѕРіРѕ IP).
+// Письмо владельцу сайта о каждом новом входе в аккаунт (входы видны в админке,
+// но письмо приходит сразу: почта, время, IP, устройство и признак нового IP).
 function notifyAdminLogin(user, entry) {
   if (!ADMIN_NOTIFY_TO) return;
   const previous = (Array.isArray(user.logins) ? user.logins : []).slice(1);
   const knownIp = previous.some((l) => l && l.ip === entry.ip);
   const lines = [
-    'РќРѕРІС‹Р№ РІС…РѕРґ РІ Р°РєРєР°СѓРЅС‚ Vanta Skins.',
+    'Новый вход в аккаунт Vanta Skins.',
     '',
-    'РџРѕС‡С‚Р°: ' + user.email,
-    'РљРѕРіРґР°: ' + new Date(entry.at).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' }) + ' (' + entry.at + ')',
-    'РћС‚РєСѓРґР°: ' + (entry.client === 'launcher' ? 'Р»Р°СѓРЅС‡РµСЂ' : 'СЃР°Р№С‚'),
-    'IP: ' + entry.ip + (knownIp ? '' : '  (РЅРѕРІС‹Р№ IP)'),
-    'РЈСЃС‚СЂРѕР№СЃС‚РІРѕ: ' + (entry.device || 'вЂ”'),
-    'Р‘СЂР°СѓР·РµСЂ: ' + (entry.ua || 'вЂ”'),
-    'Р’СЃРµРіРѕ РІС…РѕРґРѕРІ: ' + (user.loginCount || 0),
+    'Почта: ' + user.email,
+    'Когда: ' + new Date(entry.at).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' }) + ' (' + entry.at + ')',
+    'Откуда: ' + (entry.client === 'launcher' ? 'лаунчер' : 'сайт'),
+    'IP: ' + entry.ip + (knownIp ? '' : '  (новый IP)'),
+    'Устройство: ' + (entry.device || '—'),
+    'Браузер: ' + (entry.ua || '—'),
+    'Всего входов: ' + (user.loginCount || 0),
     '',
-    'вЂ” Vanta Skins',
+    '— Vanta Skins',
   ];
   const text = lines.join('\r\n');
   Promise.resolve(sendNoticeEmail({
     to: ADMIN_NOTIFY_TO,
-    subject: 'Vanta Skins вЂ” РЅРѕРІС‹Р№ РІС…РѕРґ: ' + user.email,
+    subject: 'Vanta Skins — новый вход: ' + user.email,
     text,
     dataDir: DATA_DIR,
   })).then((r) => {
@@ -795,7 +795,7 @@ function publicUrlOf(req) {
   const proto = String(headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? 'https' : 'http';
   const host = String(headers['x-forwarded-host'] || headers.host || '').split(',')[0].trim();
   if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) return proto + '://' + host;
-  // Р›РѕРєР°Р»СЊРЅС‹Р№ Р·Р°РїСѓСЃРє Р±РµР· РїСЂРѕРєСЃРё: РїРёСЃСЊРјР° Рё СЃРєСЂРёРїС‚ РІСЃС‘ СЂР°РІРЅРѕ СЃСЃС‹Р»Р°СЋС‚СЃСЏ РЅР° Р±РѕРµРІРѕР№ Р°РґСЂРµСЃ СЃР°Р№С‚Р°.
+  // Локальный запуск без прокси: письма и скрипт всё равно ссылаются на боевой адрес сайта.
   return (process.env.VANTA_SITE_URL || DEFAULT_SITE_URL).replace(/\/+$/, '');
 }
 async function sendCode(req, user, code) {
@@ -806,23 +806,23 @@ async function sendCode(req, user, code) {
     });
   } catch (err) {
     console.error('[vanta-site] mail error:', err.message);
-    return { delivered: false, devMode: false, error: 'РќРµ СѓРґР°Р»РѕСЃСЊ РѕС‚РїСЂР°РІРёС‚СЊ РїРёСЃСЊРјРѕ: ' + err.message };
+    return { delivered: false, devMode: false, error: 'Не удалось отправить письмо: ' + err.message };
   }
 }
 function verificationPayload(user, code, mail, extra) {
   const devMode = !!mail.devMode;
   const delivered = !!mail.delivered;
-  const deliveryError = !delivered && !devMode ? (mail.error || 'РџРёСЃСЊРјРѕ РЅРµ РѕС‚РїСЂР°РІР»РµРЅРѕ.') : null;
+  const deliveryError = !delivered && !devMode ? (mail.error || 'Письмо не отправлено.') : null;
   const via = (mail && mail.via) || {};
   const message = devMode
-    ? 'РџРѕС‡С‚Р° РЅРµ РЅР°СЃС‚СЂРѕРµРЅР° (Р»РѕРєР°Р»СЊРЅС‹Р№ СЂРµР¶РёРј). РљРѕРґ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёСЏ: ' + code
+    ? 'Почта не настроена (локальный режим). Код подтверждения: ' + code
     : delivered
       ? (via.telegram && !via.email
-        ? 'РљРѕРґ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёСЏ РѕС‚РїСЂР°РІР»РµРЅ РІ Telegram.'
+        ? 'Код подтверждения отправлен в Telegram.'
         : via.telegram && via.email
-          ? 'РљРѕРґ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёСЏ РѕС‚РїСЂР°РІР»РµРЅ РЅР° ' + user.email + ' Рё РІ Telegram.'
-          : 'РљРѕРґ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёСЏ РѕС‚РїСЂР°РІР»РµРЅ РЅР° ' + user.email + '.')
-      : 'РђРєРєР°СѓРЅС‚ СЃРѕР·РґР°РЅ, РЅРѕ РїРёСЃСЊРјРѕ РЅРµ РѕС‚РїСЂР°РІРёР»РѕСЃСЊ: ' + deliveryError;
+          ? 'Код подтверждения отправлен на ' + user.email + ' и в Telegram.'
+          : 'Код подтверждения отправлен на ' + user.email + '.')
+      : 'Аккаунт создан, но письмо не отправилось: ' + deliveryError;
   return Object.assign({
     ok: true,
     verificationRequired: true,
@@ -862,7 +862,7 @@ function readJson(req) {
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) { reject(Object.assign(new Error('РЎР»РёС€РєРѕРј Р±РѕР»СЊС€РѕР№ Р·Р°РїСЂРѕСЃ'), { status: 413 })); req.destroy(); return; }
+      if (size > MAX_BODY) { reject(Object.assign(new Error('Слишком большой запрос'), { status: 413 })); req.destroy(); return; }
       chunks.push(chunk);
     });
     req.on('end', () => {
@@ -870,7 +870,7 @@ function readJson(req) {
       try {
         const val = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         resolve(val && typeof val === 'object' ? val : {});
-      } catch (err) { reject(Object.assign(new Error('РќРµРєРѕСЂСЂРµРєС‚РЅС‹Р№ JSON'), { status: 400 })); }
+      } catch (err) { reject(Object.assign(new Error('Некорректный JSON'), { status: 400 })); }
     });
     req.on('error', reject);
   });
@@ -900,7 +900,7 @@ function streamFile(res, filePath, downloadName) {
   return true;
 }
 
-// ---------- РєР°РїС‡Р°: РіР°Р»РѕС‡РєР° В«РЇ РЅРµ СЂРѕР±РѕС‚В» ----------
+// ---------- капча: галочка «Я не робот» ----------
 const captchaStore = new Map();
 function makeCaptcha() {
   const now = Date.now();
@@ -926,7 +926,7 @@ function checkCaptcha(id, answer) {
   return String(answer == null ? '' : answer).trim() === 'clicked';
 }
 
-// ---------- С‚СЂРµР±РѕРІР°РЅРёСЏ Рє РїР°СЂРѕР»СЋ ----------
+// ---------- требования к паролю ----------
 const WEAK_PASSWORDS = new Set([
   'password', 'password1', 'password123', 'qwerty', 'qwerty123', '123456', '12345678', '123456789',
   '1234567890', '111111', '000000', 'iloveyou', 'admin', 'admin123', 'vanta', 'vanta123', 'vantaskins',
@@ -934,24 +934,24 @@ const WEAK_PASSWORDS = new Set([
   'abc123', '1111', '1234', 'qwe123', 'zaq12wsx', 'privet', 'privet123', 'yandex', 'samsung',
 ]);
 
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ С‚РµРєСЃС‚ РїСЂРѕР±Р»РµРјС‹ РёР»Рё null, РµСЃР»Рё РїР°СЂРѕР»СЊ РґРѕСЃС‚Р°С‚РѕС‡РЅРѕ РЅР°РґС‘Р¶РЅС‹Р№.
+// Возвращает текст проблемы или null, если пароль достаточно надёжный.
 function passwordProblem(pw) {
   const s = typeof pw === 'string' ? pw : '';
-  if (s.length < 10) return 'РџР°СЂРѕР»СЊ РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ РЅРµ РєРѕСЂРѕС‡Рµ 10 СЃРёРјРІРѕР»РѕРІ.';
-  if (s.length > 200) return 'РџР°СЂРѕР»СЊ СЃР»РёС€РєРѕРј РґР»РёРЅРЅС‹Р№ (РјР°РєСЃРёРјСѓРј 200 СЃРёРјРІРѕР»РѕРІ).';
-  if (!/[a-z]/.test(s)) return 'Р”РѕР±Р°РІСЊ РІ РїР°СЂРѕР»СЊ СЃС‚СЂРѕС‡РЅС‹Рµ Р»Р°С‚РёРЅСЃРєРёРµ Р±СѓРєРІС‹ (aвЂ“z).';
-  if (!/[A-Z]/.test(s)) return 'Р”РѕР±Р°РІСЊ РІ РїР°СЂРѕР»СЊ Р·Р°РіР»Р°РІРЅС‹Рµ Р»Р°С‚РёРЅСЃРєРёРµ Р±СѓРєРІС‹ (AвЂ“Z).';
-  if (!/[0-9]/.test(s)) return 'Р”РѕР±Р°РІСЊ РІ РїР°СЂРѕР»СЊ С…РѕС‚СЏ Р±С‹ РѕРґРЅСѓ С†РёС„СЂСѓ.';
+  if (s.length < 10) return 'Пароль должен быть не короче 10 символов.';
+  if (s.length > 200) return 'Пароль слишком длинный (максимум 200 символов).';
+  if (!/[a-z]/.test(s)) return 'Добавь в пароль строчные латинские буквы (a–z).';
+  if (!/[A-Z]/.test(s)) return 'Добавь в пароль заглавные латинские буквы (A–Z).';
+  if (!/[0-9]/.test(s)) return 'Добавь в пароль хотя бы одну цифру.';
   const hasSpecial = /[^A-Za-z0-9]/.test(s);
-  if (!hasSpecial && s.length < 14) return 'Р”РѕР±Р°РІСЊ СЃРїРµС†СЃРёРјРІРѕР» (! ? # $ % & - _) РёР»Рё СЃРґРµР»Р°Р№ РїР°СЂРѕР»СЊ РґР»РёРЅРЅРµРµ 14 СЃРёРјРІРѕР»РѕРІ.';
-  if (WEAK_PASSWORDS.has(s.toLowerCase())) return 'РўР°РєРѕР№ РїР°СЂРѕР»СЊ СЃР»РёС€РєРѕРј РїСЂРѕСЃС‚РѕР№ вЂ” РїСЂРёРґСѓРјР°Р№ РґСЂСѓРіРѕР№.';
-  if (/(.)\1{2,}/.test(s)) return 'РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ РѕРґРёРЅР°РєРѕРІС‹С… СЃРёРјРІРѕР»РѕРІ РїРѕРґСЂСЏРґ (РЅР°РїСЂРёРјРµСЂ aaa).';
+  if (!hasSpecial && s.length < 14) return 'Добавь спецсимвол (! ? # $ % & - _) или сделай пароль длиннее 14 символов.';
+  if (WEAK_PASSWORDS.has(s.toLowerCase())) return 'Такой пароль слишком простой — придумай другой.';
+  if (/(.)\1{2,}/.test(s)) return 'Слишком много одинаковых символов подряд (например aaa).';
   const lower = s.toLowerCase();
   for (const seq of ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm']) {
     for (let i = 0; i + 4 <= seq.length; i++) {
       const part = seq.slice(i, i + 4);
       if (lower.includes(part) || lower.includes(part.split('').reverse().join(''))) {
-        return 'РќРµР»СЊР·СЏ РёСЃРїРѕР»СЊР·РѕРІР°С‚СЊ РїСЂРѕСЃС‚С‹Рµ РїРѕСЃР»РµРґРѕРІР°С‚РµР»СЊРЅРѕСЃС‚Рё (1234, abcd, qwertyвЂ¦).';
+        return 'Нельзя использовать простые последовательности (1234, abcd, qwerty…).';
       }
     }
   }
@@ -965,7 +965,7 @@ async function handleRegister(req, res) {
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
   if (!checkCaptcha(body.captchaId, body.captchaAnswer)) {
-    return sendJson(res, 400, { ok: false, code: 'CAPTCHA', error: 'РџРѕРґС‚РІРµСЂРґРё, С‡С‚Рѕ С‚С‹ РЅРµ СЂРѕР±РѕС‚: РЅР°Р¶РјРё РЅР° РіР°Р»РѕС‡РєСѓ В«РЇ РЅРµ СЂРѕР±РѕС‚В» Рё РїРѕРїСЂРѕР±СѓР№ РµС‰С‘ СЂР°Р·.' });
+    return sendJson(res, 400, { ok: false, code: 'CAPTCHA', error: 'Подтверди, что ты не робот: нажми на галочку «Я не робот» и попробуй ещё раз.' });
   }
   const emailBad = emailProblem(email);
   if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
@@ -976,19 +976,19 @@ async function handleRegister(req, res) {
   const existing = accounts.find((u) => u.email === email);
   if (existing) {
     if (existing.emailVerified) {
-      return sendJson(res, 409, { ok: false, code: 'EMAIL_TAKEN', error: 'РђРєРєР°СѓРЅС‚ СЃ С‚Р°РєРѕР№ РїРѕС‡С‚РѕР№ СѓР¶Рµ Р·Р°СЂРµРіРёСЃС‚СЂРёСЂРѕРІР°РЅ. Р’РѕР№РґРё РІ РЅРµРіРѕ.' });
+      return sendJson(res, 409, { ok: false, code: 'EMAIL_TAKEN', error: 'Аккаунт с такой почтой уже зарегистрирован. Войди в него.' });
     }
     // Existing unverified account: only the person who knows its password may resend the code.
     if (!verifyPassword(password, existing)) {
       return sendJson(res, 409, {
         ok: false,
         code: 'EMAIL_PENDING',
-        error: 'РђРєРєР°СѓРЅС‚ СЃ С‚Р°РєРѕР№ РїРѕС‡С‚РѕР№ СѓР¶Рµ СЃРѕР·РґР°РЅ Рё Р¶РґС‘С‚ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёСЏ. Р’РѕР№РґРё СЃ РїСЂРµР¶РЅРёРј РїР°СЂРѕР»РµРј РёР»Рё Р·Р°РїСЂРѕСЃРё РЅРѕРІС‹Р№ РєРѕРґ.',
+        error: 'Аккаунт с такой почтой уже создан и ждёт подтверждения. Войди с прежним паролем или запроси новый код.',
       });
     }
     if (existing.verifyCodeSentAt && Date.now() - existing.verifyCodeSentAt < CODE_RESEND_MS) {
       const wait = Math.ceil((CODE_RESEND_MS - (Date.now() - existing.verifyCodeSentAt)) / 1000);
-      return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: wait, error: 'РљРѕРґ СѓР¶Рµ РѕС‚РїСЂР°РІР»РµРЅ. РџРѕРІС‚РѕСЂРёС‚СЊ РјРѕР¶РЅРѕ С‡РµСЂРµР· ' + wait + ' СЃРµРє.' });
+      return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: wait, error: 'Код уже отправлен. Повторить можно через ' + wait + ' сек.' });
     }
     linkLauncher(existing, body);
     existing.emailVerified = true;
@@ -1025,16 +1025,16 @@ async function handleRegister(req, res) {
   if (ADMIN_NOTIFY_TO) {
     Promise.resolve(sendNoticeEmail({
       to: ADMIN_NOTIFY_TO,
-      subject: 'Vanta Skins вЂ” РЅРѕРІР°СЏ СЂРµРіРёСЃС‚СЂР°С†РёСЏ: ' + user.email,
+      subject: 'Vanta Skins — новая регистрация: ' + user.email,
       text: [
-        'РќР° СЃР°Р№С‚Рµ Vanta Skins Р·Р°СЂРµРіРёСЃС‚СЂРёСЂРѕРІР°РЅ РЅРѕРІС‹Р№ Р°РєРєР°СѓРЅС‚ (РїРѕС‡С‚Р° РµС‰С‘ РЅРµ РїРѕРґС‚РІРµСЂР¶РґРµРЅР°).',
+        'На сайте Vanta Skins зарегистрирован новый аккаунт (почта ещё не подтверждена).',
         '',
-        'РџРѕС‡С‚Р°: ' + user.email,
-        'РљРѕРіРґР°: ' + new Date().toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' }),
+        'Почта: ' + user.email,
+        'Когда: ' + new Date().toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' }),
         'IP: ' + clientIpOf(req),
-        'РћС‚РєСѓРґР°: ' + (body.client === 'launcher' ? 'Р»Р°СѓРЅС‡РµСЂ' : 'СЃР°Р№С‚'),
+        'Откуда: ' + (body.client === 'launcher' ? 'лаунчер' : 'сайт'),
         '',
-        'вЂ” Vanta Skins',
+        '— Vanta Skins',
       ].join('\r\n'),
       dataDir: DATA_DIR,
     })).catch(() => {});
@@ -1048,31 +1048,31 @@ async function handleVerifyEmail(req, res) {
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const email = normalizeEmail(body.email);
   const code = clean(body.code, 12).replace(/\D/g, '');
-  if (!email) return sendJson(res, 400, { ok: false, error: 'РЈРєР°Р¶Рё email.' });
-  if (code.length !== 6) return sendJson(res, 400, { ok: false, code: 'INVALID_CODE', error: 'Р’РІРµРґРё 6-Р·РЅР°С‡РЅС‹Р№ РєРѕРґ РёР· РїРёСЃСЊРјР°.' });
+  if (!email) return sendJson(res, 400, { ok: false, error: 'Укажи email.' });
+  if (code.length !== 6) return sendJson(res, 400, { ok: false, code: 'INVALID_CODE', error: 'Введи 6-значный код из письма.' });
 
   const accounts = readAccounts();
   const user = accounts.find((u) => u.email === email);
-  if (!user) return sendJson(res, 404, { ok: false, error: 'РђРєРєР°СѓРЅС‚ СЃ С‚Р°РєРѕР№ РїРѕС‡С‚РѕР№ РЅРµ РЅР°Р№РґРµРЅ.' });
+  if (!user) return sendJson(res, 404, { ok: false, error: 'Аккаунт с такой почтой не найден.' });
   if (user.emailVerified) {
-    return sendJson(res, 409, { ok: false, code: 'ALREADY_VERIFIED', error: 'РџРѕС‡С‚Р° СѓР¶Рµ РїРѕРґС‚РІРµСЂР¶РґРµРЅР° вЂ” РІРѕР№РґРё РІ Р°РєРєР°СѓРЅС‚.' });
+    return sendJson(res, 409, { ok: false, code: 'ALREADY_VERIFIED', error: 'Почта уже подтверждена — войди в аккаунт.' });
   }
   if (!user.verifyCodeHash || !user.verifyCodeExpiresAt) {
-    return sendJson(res, 400, { ok: false, code: 'CODE_EXPIRED', error: 'РљРѕРґ РЅРµ Р·Р°РїСЂР°С€РёРІР°Р»СЃСЏ вЂ” РЅР°Р¶РјРё В«РћС‚РїСЂР°РІРёС‚СЊ РєРѕРґ РµС‰С‘ СЂР°Р·В».' });
+    return sendJson(res, 400, { ok: false, code: 'CODE_EXPIRED', error: 'Код не запрашивался — нажми «Отправить код ещё раз».' });
   }
   if (Date.now() > user.verifyCodeExpiresAt) {
-    return sendJson(res, 400, { ok: false, code: 'CODE_EXPIRED', error: 'РљРѕРґ РёСЃС‚С‘Рє вЂ” Р·Р°РїСЂРѕСЃРё РЅРѕРІС‹Р№.' });
+    return sendJson(res, 400, { ok: false, code: 'CODE_EXPIRED', error: 'Код истёк — запроси новый.' });
   }
   if (user.verifyAttempts >= CODE_MAX_ATTEMPTS) {
-    return sendJson(res, 429, { ok: false, code: 'TOO_MANY_ATTEMPTS', error: 'РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ РїРѕРїС‹С‚РѕРє вЂ” Р·Р°РїСЂРѕСЃРё РЅРѕРІС‹Р№ РєРѕРґ.' });
+    return sendJson(res, 429, { ok: false, code: 'TOO_MANY_ATTEMPTS', error: 'Слишком много попыток — запроси новый код.' });
   }
   if (!sameHashHex(user.verifyCodeHash, hashCode(user.email, code))) {
     user.verifyAttempts += 1;
     writeAccounts(accounts);
     const left = Math.max(0, CODE_MAX_ATTEMPTS - user.verifyAttempts);
     const msg = left > 0
-      ? 'РќРµРІРµСЂРЅС‹Р№ РєРѕРґ. РћСЃС‚Р°Р»РѕСЃСЊ РїРѕРїС‹С‚РѕРє: ' + left + '.'
-      : 'РќРµРІРµСЂРЅС‹Р№ РєРѕРґ. РџРѕРїС‹С‚РєРё Р·Р°РєРѕРЅС‡РёР»РёСЃСЊ вЂ” Р·Р°РїСЂРѕСЃРё РЅРѕРІС‹Р№ РєРѕРґ.';
+      ? 'Неверный код. Осталось попыток: ' + left + '.'
+      : 'Неверный код. Попытки закончились — запроси новый код.';
     return sendJson(res, 400, { ok: false, code: left > 0 ? 'INVALID_CODE' : 'TOO_MANY_ATTEMPTS', attemptsLeft: left, error: msg });
   }
 
@@ -1099,13 +1099,13 @@ async function handleResendCode(req, res) {
   if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
   const accounts = readAccounts();
   const user = accounts.find((u) => u.email === email);
-  if (!user) return sendJson(res, 404, { ok: false, error: 'РђРєРєР°СѓРЅС‚ СЃ С‚Р°РєРѕР№ РїРѕС‡С‚РѕР№ РЅРµ РЅР°Р№РґРµРЅ.' });
+  if (!user) return sendJson(res, 404, { ok: false, error: 'Аккаунт с такой почтой не найден.' });
   if (user.emailVerified) {
-    return sendJson(res, 409, { ok: false, code: 'ALREADY_VERIFIED', error: 'РџРѕС‡С‚Р° СѓР¶Рµ РїРѕРґС‚РІРµСЂР¶РґРµРЅР° вЂ” РІРѕР№РґРё РІ Р°РєРєР°СѓРЅС‚.' });
+    return sendJson(res, 409, { ok: false, code: 'ALREADY_VERIFIED', error: 'Почта уже подтверждена — войди в аккаунт.' });
   }
   if (user.verifyCodeSentAt && Date.now() - user.verifyCodeSentAt < CODE_RESEND_MS) {
     const wait = Math.ceil((CODE_RESEND_MS - (Date.now() - user.verifyCodeSentAt)) / 1000);
-    return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: wait, error: 'РќРѕРІС‹Р№ РєРѕРґ РјРѕР¶РЅРѕ Р·Р°РїСЂРѕСЃРёС‚СЊ С‡РµСЂРµР· ' + wait + ' СЃРµРє.' });
+    return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: wait, error: 'Новый код можно запросить через ' + wait + ' сек.' });
   }
   const code = beginVerification(user);
   writeAccounts(accounts);
@@ -1120,19 +1120,19 @@ async function handleLogin(req, res) {
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
-  if (!email || !password) return sendJson(res, 400, { ok: false, error: 'РЈРєР°Р¶Рё email Рё РїР°СЂРѕР»СЊ.' });
+  if (!email || !password) return sendJson(res, 400, { ok: false, error: 'Укажи email и пароль.' });
   const failKey = clientIpOf(req) + '|' + email;
   const blocked = loginBlockedFor(failKey);
   if (blocked > 0) {
     audit(req, 'login-blocked', { email: maskEmail(email) });
-    return sendJson(res, 429, { ok: false, code: 'TOO_MANY_ATTEMPTS', retryAfterSeconds: blocked, error: 'РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ РїРѕРїС‹С‚РѕРє РІС…РѕРґР°. РџРѕРґРѕР¶РґРё ' + Math.ceil(blocked / 60) + ' РјРёРЅ.' });
+    return sendJson(res, 429, { ok: false, code: 'TOO_MANY_ATTEMPTS', retryAfterSeconds: blocked, error: 'Слишком много попыток входа. Подожди ' + Math.ceil(blocked / 60) + ' мин.' });
   }
   const accounts = readAccounts();
   const user = accounts.find((u) => u.email === email);
   if (!user || !verifyPassword(password, user)) {
     loginFail(failKey);
     audit(req, 'login-failed', { email: maskEmail(email), known: !!user });
-    return sendJson(res, 401, { ok: false, error: 'РќРµРІРµСЂРЅС‹Р№ email РёР»Рё РїР°СЂРѕР»СЊ.' });
+    return sendJson(res, 401, { ok: false, error: 'Неверный email или пароль.' });
   }
   loginOk(failKey);
   if (user.banned) {
@@ -1140,7 +1140,7 @@ async function handleLogin(req, res) {
     return sendJson(res, 403, {
       ok: false,
       code: 'ACCOUNT_BANNED',
-      error: 'РђРєРєР°СѓРЅС‚ Р·Р°Р±Р»РѕРєРёСЂРѕРІР°РЅ' + (user.banned && user.banned.reason ? ': ' + user.banned.reason : '.'),
+      error: 'Аккаунт заблокирован' + (user.banned && user.banned.reason ? ': ' + user.banned.reason : '.'),
     });
   }
   if (!user.emailVerified) {
@@ -1160,26 +1160,26 @@ async function handleLogin(req, res) {
   sendJson(res, 200, { ok: true, token: signed.token, expiresAt: signed.expiresAt, user: publicUser(user) });
 }
 
-// ---------- РІС…РѕРґ С‡РµСЂРµР· Google (Google Identity Services, ID token) ----------
+// ---------- вход через Google (Google Identity Services, ID token) ----------
 async function handleGoogleAuth(req, res) {
   let body;
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const clientId = (process.env.VANTA_GOOGLE_CLIENT_ID || '').trim();
-  if (!clientId) return sendJson(res, 503, { ok: false, code: 'GOOGLE_NOT_CONFIGURED', error: 'Р’С…РѕРґ С‡РµСЂРµР· Google РїРѕРєР° РЅРµ РЅР°СЃС‚СЂРѕРµРЅ.' });
+  if (!clientId) return sendJson(res, 503, { ok: false, code: 'GOOGLE_NOT_CONFIGURED', error: 'Вход через Google пока не настроен.' });
   const credential = String(body.credential || '').trim();
-  if (!credential) return sendJson(res, 400, { ok: false, error: 'Google РЅРµ РїСЂРёСЃР»Р°Р» РґР°РЅРЅС‹Рµ РІС…РѕРґР°.' });
+  if (!credential) return sendJson(res, 400, { ok: false, error: 'Google не прислал данные входа.' });
   let info = null;
   try {
     const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential));
     if (r.ok) info = await r.json();
   } catch (err) { info = null; }
-  if (!info) return sendJson(res, 401, { ok: false, error: 'РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕРІРµСЂРёС‚СЊ РІС…РѕРґ С‡РµСЂРµР· Google.' });
-  if (String(info.aud || '') !== clientId) return sendJson(res, 401, { ok: false, error: 'Р’С…РѕРґ С‡РµСЂРµР· Google РЅРµ РґР»СЏ СЌС‚РѕРіРѕ СЃР°Р№С‚Р°.' });
+  if (!info) return sendJson(res, 401, { ok: false, error: 'Не удалось проверить вход через Google.' });
+  if (String(info.aud || '') !== clientId) return sendJson(res, 401, { ok: false, error: 'Вход через Google не для этого сайта.' });
   if (!(info.email_verified === true || info.email_verified === 'true')) {
-    return sendJson(res, 403, { ok: false, error: 'РџРѕС‡С‚Р° Google РЅРµ РїРѕРґС‚РІРµСЂР¶РґРµРЅР°.' });
+    return sendJson(res, 403, { ok: false, error: 'Почта Google не подтверждена.' });
   }
   const email = normalizeEmail(info.email);
-  if (!validEmail(email) || emailProblem(email)) return sendJson(res, 400, { ok: false, error: 'Google РЅРµ РїРµСЂРµРґР°Р» РєРѕСЂСЂРµРєС‚РЅСѓСЋ РїРѕС‡С‚Сѓ.' });
+  if (!validEmail(email) || emailProblem(email)) return sendJson(res, 400, { ok: false, error: 'Google не передал корректную почту.' });
 
   const accounts = readAccounts();
   let user = accounts.find((u) => u.email === email);
@@ -1224,7 +1224,7 @@ async function handleGoogleAuth(req, res) {
   sendJson(res, 200, { ok: true, token: signed.token, expiresAt: signed.expiresAt, user: publicUser(user), created });
 }
 
-// ---------- РІС…РѕРґ С‡РµСЂРµР· GitHub (OAuth 2.0, redirect flow) ----------
+// ---------- вход через GitHub (OAuth 2.0, redirect flow) ----------
 const GH_STATES = new Map();
 const GH_STATE_TTL_MS = 10 * 60 * 1000;
 
@@ -1243,7 +1243,7 @@ function ghRedirect(res, location) {
 
 function handleGitHubStart(req, res) {
   if (!ghClientId() || !ghClientSecret()) {
-    return ghRedirect(res, '/?login_error=' + encodeURIComponent('Р’С…РѕРґ С‡РµСЂРµР· GitHub РїРѕРєР° РЅРµ РЅР°СЃС‚СЂРѕРµРЅ РЅР° СЃРµСЂРІРµСЂРµ.'));
+    return ghRedirect(res, '/?login_error=' + encodeURIComponent('Вход через GitHub пока не настроен на сервере.'));
   }
   const state = crypto.randomBytes(24).toString('hex');
   GH_STATES.set(state, { exp: Date.now() + GH_STATE_TTL_MS });
@@ -1263,13 +1263,13 @@ function handleGitHubStart(req, res) {
 async function handleGitHubCallback(req, res, url) {
   const fail = (msg) => ghRedirect(res, '/?login_error=' + encodeURIComponent(msg));
   try {
-    if (url.searchParams.get('error')) return fail('Р’С…РѕРґ С‡РµСЂРµР· GitHub РѕС‚РјРµРЅС‘РЅ.');
+    if (url.searchParams.get('error')) return fail('Вход через GitHub отменён.');
     const state = String(url.searchParams.get('state') || '');
     const saved = GH_STATES.get(state);
     GH_STATES.delete(state);
-    if (!saved || saved.exp < Date.now()) return fail('РЎРµСЃСЃРёСЏ РІС…РѕРґР° С‡РµСЂРµР· GitHub РёСЃС‚РµРєР»Р°. РџРѕРїСЂРѕР±СѓР№ РµС‰С‘ СЂР°Р·.');
+    if (!saved || saved.exp < Date.now()) return fail('Сессия входа через GitHub истекла. Попробуй ещё раз.');
     const code = String(url.searchParams.get('code') || '');
-    if (!code) return fail('GitHub РЅРµ РІС‹РґР°Р» РєРѕРґ РІС…РѕРґР°.');
+    if (!code) return fail('GitHub не выдал код входа.');
 
     const tokRes = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
@@ -1278,12 +1278,12 @@ async function handleGitHubCallback(req, res, url) {
     });
     const tokJson = await tokRes.json().catch(() => null);
     const accessToken = tokJson && tokJson.access_token;
-    if (!accessToken) return fail('GitHub РЅРµ РїРѕРґС‚РІРµСЂРґРёР» РІС…РѕРґ.');
+    if (!accessToken) return fail('GitHub не подтвердил вход.');
 
     const apiHeaders = { Authorization: 'Bearer ' + accessToken, Accept: 'application/vnd.github+json', 'User-Agent': 'vanta-skins-site' };
     const meRes = await fetch('https://api.github.com/user', { headers: apiHeaders });
     const meJson = meRes.ok ? await meRes.json().catch(() => null) : null;
-    if (!meJson || !meJson.id) return fail('РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РїСЂРѕС„РёР»СЊ GitHub.');
+    if (!meJson || !meJson.id) return fail('Не удалось получить профиль GitHub.');
 
     let email = normalizeEmail(meJson.email || '');
     if (!email) {
@@ -1293,7 +1293,7 @@ async function handleGitHubCallback(req, res, url) {
       const best = arr.find((e) => e && e.primary && e.verified) || arr.find((e) => e && e.verified);
       email = normalizeEmail((best && best.email) || '');
     }
-    if (!validEmail(email) || emailProblem(email)) return fail('GitHub РЅРµ РїРµСЂРµРґР°Р» РїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅСѓСЋ РїРѕС‡С‚Сѓ.');
+    if (!validEmail(email) || emailProblem(email)) return fail('GitHub не передал подтверждённую почту.');
 
     const accounts = readAccounts();
     let user = accounts.find((u) => u.email === email);
@@ -1332,11 +1332,11 @@ async function handleGitHubCallback(req, res, url) {
     return ghRedirect(res, '/?login_token=' + encodeURIComponent(signed.token));
   } catch (err) {
     console.error('[vanta-site] github oauth error:', err && err.message);
-    return fail('РћС€РёР±РєР° РІС…РѕРґР° С‡РµСЂРµР· GitHub. РџРѕРїСЂРѕР±СѓР№ РµС‰С‘ СЂР°Р·.');
+    return fail('Ошибка входа через GitHub. Попробуй ещё раз.');
   }
 }
 
-// ---------- РїСЂРёРІСЏР·РєР° РЅРѕРІРѕР№ РїРѕС‡С‚С‹ Рё СЃРјРµРЅР° РїР°СЂРѕР»СЏ (РґР»СЏ РІРѕС€РµРґС€РёС…) ----------
+// ---------- привязка новой почты и смена пароля (для вошедших) ----------
 
 function otherAccountWithEmail(accounts, email, exceptId) {
   return accounts.find((u) => u.email === email && u.id !== exceptId) || null;
@@ -1350,7 +1350,7 @@ async function sendChangeEmail(req, to, code, currentEmail, telegramChat) {
     });
   } catch (err) {
     console.error('[vanta-site] mail error:', err.message);
-    return { delivered: false, devMode: false, error: 'РќРµ СѓРґР°Р»РѕСЃСЊ РѕС‚РїСЂР°РІРёС‚СЊ РїРёСЃСЊРјРѕ: ' + err.message };
+    return { delivered: false, devMode: false, error: 'Не удалось отправить письмо: ' + err.message };
   }
 }
 
@@ -1359,27 +1359,27 @@ async function handleChangeEmail(req, res) {
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РЎРµСЃСЃРёСЏ РёСЃС‚РµРєР»Р° вЂ” РІРѕР№РґРё СЃРЅРѕРІР°.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
 
   const password = typeof body.password === 'string' ? body.password : '';
   const newEmail = normalizeEmail(body.newEmail);
   if (!verifyPassword(password, user)) {
-    return sendJson(res, 403, { ok: false, code: 'INVALID_PASSWORD', error: 'РќРµРІРµСЂРЅС‹Р№ РїР°СЂРѕР»СЊ.' });
+    return sendJson(res, 403, { ok: false, code: 'INVALID_PASSWORD', error: 'Неверный пароль.' });
   }
   const emailBad = emailProblem(newEmail);
   if (emailBad) return sendJson(res, 400, { ok: false, code: 'EMAIL_TYPO', error: emailBad.message, suggestion: emailBad.suggestion });
   if (newEmail === user.email) {
-    return sendJson(res, 400, { ok: false, code: 'SAME_EMAIL', error: 'Р­С‚Р° РїРѕС‡С‚Р° СѓР¶Рµ РїСЂРёРІСЏР·Р°РЅР° Рє Р°РєРєР°СѓРЅС‚Сѓ.' });
+    return sendJson(res, 400, { ok: false, code: 'SAME_EMAIL', error: 'Эта почта уже привязана к аккаунту.' });
   }
   if (otherAccountWithEmail(accounts, newEmail, user.id)) {
-    return sendJson(res, 409, { ok: false, code: 'EMAIL_TAKEN', error: 'Р­С‚Р° РїРѕС‡С‚Р° СѓР¶Рµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РґСЂСѓРіРёРј Р°РєРєР°СѓРЅС‚РѕРј.' });
+    return sendJson(res, 409, { ok: false, code: 'EMAIL_TAKEN', error: 'Эта почта уже используется другим аккаунтом.' });
   }
   const prev = user.emailChange;
   if (prev && prev.sentAt && Date.now() - prev.sentAt < CODE_RESEND_MS) {
     const wait = Math.ceil((CODE_RESEND_MS - (Date.now() - prev.sentAt)) / 1000);
     return sendJson(res, 429, {
       ok: false, code: 'RESEND_COOLDOWN', retryAfter: wait,
-      error: 'РљРѕРґ СѓР¶Рµ РѕС‚РїСЂР°РІР»РµРЅ. РџРѕРІС‚РѕСЂРёС‚СЊ РјРѕР¶РЅРѕ С‡РµСЂРµР· ' + wait + ' СЃРµРє.',
+      error: 'Код уже отправлен. Повторить можно через ' + wait + ' сек.',
     });
   }
 
@@ -1398,7 +1398,7 @@ async function handleChangeEmail(req, res) {
   audit(req, 'email-change-request', { email: maskEmail(user.email), to: maskEmail(newEmail) });
   const devMode = !!mail.devMode;
   const delivered = !!mail.delivered;
-  const deliveryError = !delivered && !devMode ? (mail.error || 'РџРёСЃСЊРјРѕ РЅРµ РѕС‚РїСЂР°РІР»РµРЅРѕ.') : null;
+  const deliveryError = !delivered && !devMode ? (mail.error || 'Письмо не отправлено.') : null;
   sendJson(res, 200, {
     ok: true,
     verificationRequired: true,
@@ -1411,10 +1411,10 @@ async function handleChangeEmail(req, res) {
     devCode: devMode ? code : undefined,
     deliveryError,
     message: devMode
-      ? 'РџРѕС‡С‚Р° РЅРµ РЅР°СЃС‚СЂРѕРµРЅР° (Р»РѕРєР°Р»СЊРЅС‹Р№ СЂРµР¶РёРј). РљРѕРґ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёСЏ: ' + code
+      ? 'Почта не настроена (локальный режим). Код подтверждения: ' + code
       : delivered
-        ? 'РљРѕРґ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёСЏ РѕС‚РїСЂР°РІР»РµРЅ РЅР° ' + newEmail + '.'
-        : 'РќРµ СѓРґР°Р»РѕСЃСЊ РѕС‚РїСЂР°РІРёС‚СЊ РїРёСЃСЊРјРѕ: ' + deliveryError,
+        ? 'Код подтверждения отправлен на ' + newEmail + '.'
+        : 'Не удалось отправить письмо: ' + deliveryError,
   });
 }
 
@@ -1423,19 +1423,19 @@ async function handleConfirmEmail(req, res) {
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РЎРµСЃСЃРёСЏ РёСЃС‚РµРєР»Р° вЂ” РІРѕР№РґРё СЃРЅРѕРІР°.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
 
   const change = user.emailChange;
   if (!change || !change.codeHash) {
-    return sendJson(res, 400, { ok: false, code: 'NO_PENDING_EMAIL', error: 'РќРµС‚ Р·Р°СЏРІРєРё РЅР° СЃРјРµРЅСѓ РїРѕС‡С‚С‹ вЂ” СЃРЅР°С‡Р°Р»Р° Р·Р°РїСЂРѕСЃРё РєРѕРґ.' });
+    return sendJson(res, 400, { ok: false, code: 'NO_PENDING_EMAIL', error: 'Нет заявки на смену почты — сначала запроси код.' });
   }
   const code = clean(body.code, 12).replace(/\D/g, '');
-  if (code.length !== 6) return sendJson(res, 400, { ok: false, code: 'INVALID_CODE', error: 'Р’РІРµРґРё 6-Р·РЅР°С‡РЅС‹Р№ РєРѕРґ РёР· РїРёСЃСЊРјР°.' });
+  if (code.length !== 6) return sendJson(res, 400, { ok: false, code: 'INVALID_CODE', error: 'Введи 6-значный код из письма.' });
   if (Date.now() > (change.expiresAt || 0)) {
-    return sendJson(res, 400, { ok: false, code: 'CODE_EXPIRED', error: 'РљРѕРґ РёСЃС‚С‘Рє вЂ” Р·Р°РїСЂРѕСЃРё РЅРѕРІС‹Р№.' });
+    return sendJson(res, 400, { ok: false, code: 'CODE_EXPIRED', error: 'Код истёк — запроси новый.' });
   }
   if (change.attempts >= CODE_MAX_ATTEMPTS) {
-    return sendJson(res, 429, { ok: false, code: 'TOO_MANY_ATTEMPTS', error: 'РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ РїРѕРїС‹С‚РѕРє вЂ” Р·Р°РїСЂРѕСЃРё РЅРѕРІС‹Р№ РєРѕРґ.' });
+    return sendJson(res, 429, { ok: false, code: 'TOO_MANY_ATTEMPTS', error: 'Слишком много попыток — запроси новый код.' });
   }
   if (!sameHashHex(change.codeHash, hashCode(change.newEmail, code))) {
     change.attempts += 1;
@@ -1445,13 +1445,13 @@ async function handleConfirmEmail(req, res) {
       ok: false,
       code: left > 0 ? 'INVALID_CODE' : 'TOO_MANY_ATTEMPTS',
       attemptsLeft: left,
-      error: left > 0 ? 'РќРµРІРµСЂРЅС‹Р№ РєРѕРґ. РћСЃС‚Р°Р»РѕСЃСЊ РїРѕРїС‹С‚РѕРє: ' + left + '.' : 'РќРµРІРµСЂРЅС‹Р№ РєРѕРґ. РџРѕРїС‹С‚РєРё Р·Р°РєРѕРЅС‡РёР»РёСЃСЊ вЂ” Р·Р°РїСЂРѕСЃРё РЅРѕРІС‹Р№ РєРѕРґ.',
+      error: left > 0 ? 'Неверный код. Осталось попыток: ' + left + '.' : 'Неверный код. Попытки закончились — запроси новый код.',
     });
   }
   if (otherAccountWithEmail(accounts, change.newEmail, user.id)) {
     user.emailChange = null;
     writeAccounts(accounts);
-    return sendJson(res, 409, { ok: false, code: 'EMAIL_TAKEN', error: 'Р­С‚Р° РїРѕС‡С‚Р° СѓР¶Рµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РґСЂСѓРіРёРј Р°РєРєР°СѓРЅС‚РѕРј.' });
+    return sendJson(res, 409, { ok: false, code: 'EMAIL_TAKEN', error: 'Эта почта уже используется другим аккаунтом.' });
   }
 
   user.email = change.newEmail;
@@ -1467,7 +1467,7 @@ async function handleConfirmEmail(req, res) {
     token: signed.token,
     expiresAt: signed.expiresAt,
     user: publicUser(user),
-    message: 'РџРѕС‡С‚Р° РїСЂРёРІСЏР·Р°РЅР° Рє Р°РєРєР°СѓРЅС‚Сѓ.',
+    message: 'Почта привязана к аккаунту.',
   });
 }
 
@@ -1476,25 +1476,25 @@ async function handleChangePassword(req, res) {
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РЎРµСЃСЃРёСЏ РёСЃС‚РµРєР»Р° вЂ” РІРѕР№РґРё СЃРЅРѕРІР°.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
 
   const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
   if (!verifyPassword(currentPassword, user)) {
-    return sendJson(res, 403, { ok: false, code: 'INVALID_PASSWORD', error: 'РўРµРєСѓС‰РёР№ РїР°СЂРѕР»СЊ РЅРµРІРµСЂРЅС‹Р№.' });
+    return sendJson(res, 403, { ok: false, code: 'INVALID_PASSWORD', error: 'Текущий пароль неверный.' });
   }
   if (newPassword.length < 6 || newPassword.length > 200) {
-    return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'РќРѕРІС‹Р№ РїР°СЂРѕР»СЊ РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ РѕС‚ 6 РґРѕ 200 СЃРёРјРІРѕР»РѕРІ.' });
+    return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'Новый пароль должен быть от 6 до 200 символов.' });
   }
   const weakChange = passwordProblem(newPassword);
   if (weakChange) {
     return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: weakChange });
   }
   if (user.email && newPassword.toLowerCase().includes(String(user.email).split('@')[0].toLowerCase()) && String(user.email).split('@')[0].length >= 3) {
-    return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'РџР°СЂРѕР»СЊ РЅРµ РґРѕР»Р¶РµРЅ СЃРѕРґРµСЂР¶Р°С‚СЊ С‡Р°СЃС‚СЊ РїРѕС‡С‚С‹ (Р»РѕРіРёРЅ).' });
+    return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'Пароль не должен содержать часть почты (логин).' });
   }
   if (newPassword === currentPassword) {
-    return sendJson(res, 400, { ok: false, code: 'SAME_PASSWORD', error: 'РќРѕРІС‹Р№ РїР°СЂРѕР»СЊ СЃРѕРІРїР°РґР°РµС‚ СЃ С‚РµРєСѓС‰РёРј.' });
+    return sendJson(res, 400, { ok: false, code: 'SAME_PASSWORD', error: 'Новый пароль совпадает с текущим.' });
   }
   const salt = crypto.randomBytes(16).toString('hex');
   user.salt = salt;
@@ -1510,7 +1510,7 @@ async function handleChangePassword(req, res) {
     token: signed.token,
     expiresAt: signed.expiresAt,
     user: publicUser(user),
-    message: 'РџР°СЂРѕР»СЊ РёР·РјРµРЅС‘РЅ. РћСЃС‚Р°Р»СЊРЅС‹Рµ СѓСЃС‚СЂРѕР№СЃС‚РІР° РІС‹С€Р»Рё РёР· Р°РєРєР°СѓРЅС‚Р°.',
+    message: 'Пароль изменён. Остальные устройства вышли из аккаунта.',
   });
 }
 
@@ -1529,7 +1529,7 @@ function handleLogout(req, res) {
 function handleMe(req, res) {
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РЎРµСЃСЃРёСЏ РёСЃС‚РµРєР»Р° вЂ” РІРѕР№РґРё СЃРЅРѕРІР°.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
   sendJson(res, 200, { ok: true, user: publicUser(user) });
 }
 
@@ -1538,19 +1538,19 @@ async function handleRedeem(req, res) {
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РЎРµСЃСЃРёСЏ РёСЃС‚РµРєР»Р° вЂ” РІРѕР№РґРё СЃРЅРѕРІР°.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
   const canonical = normalizeKey(body.key);
-  if (canonical.length < 8) return sendJson(res, 400, { ok: false, code: 'INVALID_KEY', error: 'Р’РІРµРґРё РєР»СЋС‡ Р°РєС‚РёРІР°С†РёРё РІРёРґР° VANTA-XXXX-XXXX-XXXX-XXXX.' });
+  if (canonical.length < 8) return sendJson(res, 400, { ok: false, code: 'INVALID_KEY', error: 'Введи ключ активации вида VANTA-XXXX-XXXX-XXXX-XXXX.' });
   const keys = readKeys();
   const keyRow = keys.find((k) => k && k.hash === hashKey(canonical));
-  if (!keyRow) return sendJson(res, 404, { ok: false, code: 'KEY_NOT_FOUND', error: 'РљР»СЋС‡ РЅРµ РЅР°Р№РґРµРЅ. РџСЂРѕРІРµСЂСЊ СЂР°СЃРєР»Р°РґРєСѓ Рё СЃРёРјРІРѕР»С‹.' });
-  if (keyRow.revoked) return sendJson(res, 410, { ok: false, code: 'KEY_REVOKED', error: 'РљР»СЋС‡ РѕС‚РѕР·РІР°РЅ.' });
+  if (!keyRow) return sendJson(res, 404, { ok: false, code: 'KEY_NOT_FOUND', error: 'Ключ не найден. Проверь раскладку и символы.' });
+  if (keyRow.revoked) return sendJson(res, 410, { ok: false, code: 'KEY_REVOKED', error: 'Ключ отозван.' });
   const usedBy = Array.isArray(keyRow.usedBy) ? keyRow.usedBy : (keyRow.usedBy = []);
   if (usedBy.some((x) => x.userId === user.id)) {
-    return sendJson(res, 409, { ok: false, code: 'KEY_ALREADY_USED', error: 'Р­С‚РѕС‚ РєР»СЋС‡ СѓР¶Рµ Р°РєС‚РёРІРёСЂРѕРІР°РЅ С‚РІРѕРёРј Р°РєРєР°СѓРЅС‚РѕРј.' });
+    return sendJson(res, 409, { ok: false, code: 'KEY_ALREADY_USED', error: 'Этот ключ уже активирован твоим аккаунтом.' });
   }
   if (usedBy.length >= (Number(keyRow.maxUses) || 1)) {
-    return sendJson(res, 409, { ok: false, code: 'KEY_USED', error: 'РљР»СЋС‡ СѓР¶Рµ РёСЃРїРѕР»СЊР·РѕРІР°РЅ.' });
+    return sendJson(res, 409, { ok: false, code: 'KEY_USED', error: 'Ключ уже использован.' });
   }
   applySubscription(user, { days: keyRow.days, lifetime: !!keyRow.lifetime, source: 'key', reference: keyRow.id || keyRow.prefix || 'key' });
   usedBy.push({ userId: user.id, email: user.email, at: nowIso() });
@@ -1565,19 +1565,19 @@ async function handleRedeem(req, res) {
 
 async function handlePaymentWebhook(req, res) {
   const expected = (process.env.VANTA_PAYMENT_SECRET || '').trim();
-  if (!expected) return sendJson(res, 503, { ok: false, error: 'РџСЂРёС‘Рј РїР»Р°С‚РµР¶РµР№ РЅРµ РЅР°СЃС‚СЂРѕРµРЅ (РЅРµС‚ VANTA_PAYMENT_SECRET).' });
+  if (!expected) return sendJson(res, 503, { ok: false, error: 'Приём платежей не настроен (нет VANTA_PAYMENT_SECRET).' });
   const provided = String(req.headers['x-vanta-payment-secret'] || '');
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return sendJson(res, 401, { ok: false, error: 'РќРµРІРµСЂРЅС‹Р№ СЃРµРєСЂРµС‚ РїР»Р°С‚С‘Р¶РЅРѕРіРѕ webhook.' });
+    return sendJson(res, 401, { ok: false, error: 'Неверный секрет платёжного webhook.' });
   }
   let body;
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const email = normalizeEmail(body.email);
   const paymentId = clean(body.paymentId, 120);
-  if (!validEmail(email)) return sendJson(res, 400, { ok: false, error: 'РЈРєР°Р¶Рё email РїРѕРєСѓРїР°С‚РµР»СЏ.' });
-  if (!paymentId) return sendJson(res, 400, { ok: false, error: 'РЈРєР°Р¶Рё paymentId РїР»Р°С‚РµР¶Р°.' });
+  if (!validEmail(email)) return sendJson(res, 400, { ok: false, error: 'Укажи email покупателя.' });
+  if (!paymentId) return sendJson(res, 400, { ok: false, error: 'Укажи paymentId платежа.' });
 
   const payments = readPayments();
   const seen = payments.find((p) => p && p.paymentId === paymentId);
@@ -1588,12 +1588,12 @@ async function handlePaymentWebhook(req, res) {
   }
   const accounts = readAccounts();
   const user = accounts.find((u) => u.email === email);
-  if (!user) return sendJson(res, 404, { ok: false, error: 'РђРєРєР°СѓРЅС‚ СЃ С‚Р°РєРѕР№ РїРѕС‡С‚РѕР№ РЅРµ РЅР°Р№РґРµРЅ. РЎРЅР°С‡Р°Р»Р° Р·Р°СЂРµРіРёСЃС‚СЂРёСЂСѓР№СЃСЏ РЅР° СЃР°Р№С‚Рµ.' });
+  if (!user) return sendJson(res, 404, { ok: false, error: 'Аккаунт с такой почтой не найден. Сначала зарегистрируйся на сайте.' });
 
   const lifetime = body.lifetime === true || body.plan === 'forever' || body.plan === 'ever';
   const days = Number(body.days);
   if (!lifetime && (!Number.isFinite(days) || days <= 0)) {
-    return sendJson(res, 400, { ok: false, error: 'РЈРєР°Р¶Рё days (С‡РёСЃР»Рѕ РґРЅРµР№) РёР»Рё lifetime: true.' });
+    return sendJson(res, 400, { ok: false, error: 'Укажи days (число дней) или lifetime: true.' });
   }
   applySubscription(user, { days: Number.isFinite(days) ? days : undefined, lifetime, source: 'payment', reference: paymentId });
   writeAccounts(accounts);
@@ -1606,15 +1606,15 @@ async function handlePaymentWebhook(req, res) {
 function handleSkinsKey(req, res) {
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РЎРµСЃСЃРёСЏ РёСЃС‚РµРєР»Р° вЂ” РІРѕР№РґРё СЃРЅРѕРІР°.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
   const ent = entitlementOf(user);
   if (!ent.active) {
     return sendJson(res, 402, {
       ok: false,
       code: 'SUBSCRIPTION_REQUIRED',
       error: ent.expired
-        ? 'РџРѕРґРїРёСЃРєР° Vanta Skins РёСЃС‚РµРєР»Р°. РџСЂРѕРґР»Рё РµС‘ РЅР° СЃР°Р№С‚Рµ РёР»Рё Р°РєС‚РёРІРёСЂСѓР№ РЅРѕРІС‹Р№ РєР»СЋС‡.'
-        : 'РќСѓР¶РЅР° РїРѕРґРїРёСЃРєР° Vanta Skins. РћС„РѕСЂРјРё РµС‘ РЅР° СЃР°Р№С‚Рµ РёР»Рё Р°РєС‚РёРІРёСЂСѓР№ РєР»СЋС‡ Р°РєС‚РёРІР°С†РёРё.',
+        ? 'Подписка Vanta Skins истекла. Продли её на сайте или активируй новый ключ.'
+        : 'Нужна подписка Vanta Skins. Оформи её на сайте или активируй ключ активации.',
       user: publicUser(user),
     });
   }
@@ -1631,22 +1631,22 @@ function handleSkinsKey(req, res) {
 function handleDownload(req, res, which) {
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РќСѓР¶РЅРѕ РІРѕР№С‚Рё РІ РїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅС‹Р№ Р°РєРєР°СѓРЅС‚.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Нужно войти в подтверждённый аккаунт.' });
   const ent = entitlementOf(user);
   if (!ent.active) {
     return sendJson(res, 402, {
       ok: false,
       code: 'SUBSCRIPTION_REQUIRED',
       error: ent.expired
-        ? 'РџРѕРґРїРёСЃРєР° Vanta Skins РёСЃС‚РµРєР»Р° вЂ” РїСЂРѕРґР»Рё РґРѕСЃС‚СѓРї, С‡С‚РѕР±С‹ СЃРєР°С‡Р°С‚СЊ СѓСЃС‚Р°РЅРѕРІС‰РёРє.'
-        : 'РЎРєР°С‡Р°С‚СЊ СѓСЃС‚Р°РЅРѕРІС‰РёРє РјРѕР¶РЅРѕ С‚РѕР»СЊРєРѕ СЃ Р°РєС‚РёРІРЅРѕР№ РїРѕРґРїРёСЃРєРѕР№ Vanta Skins. РћС„РѕСЂРјРё РґРѕСЃС‚СѓРї РёР»Рё Р°РєС‚РёРІРёСЂСѓР№ РєР»СЋС‡ Р°РєС‚РёРІР°С†РёРё.',
+        ? 'Подписка Vanta Skins истекла — продли доступ, чтобы скачать установщик.'
+        : 'Скачать установщик можно только с активной подпиской Vanta Skins. Оформи доступ или активируй ключ активации.',
     });
   }
   const filePath = which === 'setup' ? SETUP_PATH : LAUNCHER_PATH;
   const fileName = which === 'setup' ? 'VantaSetup.exe' : 'VantaLauncher.exe';
   audit(req, 'download-' + which, { email: maskEmail(user.email), file: fileName });
-  // РќР°СЂСѓР¶Сѓ РѕС‚РґР°С‘Рј РЅРµ РїРѕСЃС‚РѕСЏРЅРЅСѓСЋ СЃСЃС‹Р»РєСѓ РЅР° GitHub, Р° РѕРґРЅРѕСЂР°Р·РѕРІСѓСЋ СЃСЃС‹Р»РєСѓ РЅР°С€РµРіРѕ СЃРµСЂРІРµСЂР°:
-  // Р¶РёРІС‘С‚ 10 РјРёРЅСѓС‚, РїСЂРёРІСЏР·Р°РЅР° Рє Р°РєРєР°СѓРЅС‚Сѓ Рё РµС‰С‘ СЂР°Р· РїСЂРѕРІРµСЂСЏРµС‚ РїРѕРґРїРёСЃРєСѓ РїСЂРё РІС‹РґР°С‡Рµ С„Р°Р№Р»Р°.
+  // Наружу отдаём не постоянную ссылку на GitHub, а одноразовую ссылку нашего сервера:
+  // живёт 10 минут, привязана к аккаунту и ещё раз проверяет подписку при выдаче файла.
   const link = makeDownloadLink(req, which, user.email);
   const wantsJson = /[?&](?:format=json|json=1)/.test(req.url || '');
   if (wantsJson) return sendJson(res, 200, { ok: true, url: link, fileName });
@@ -1654,19 +1654,19 @@ function handleDownload(req, res, which) {
   res.end();
 }
 
-// РњРѕРґ Vanta Skins (jar) РґР»СЏ Р»Р°СѓРЅС‡РµСЂР°/Р·Р°РіСЂСѓР·С‡РёРєР° РЅР° Python: С‚РѕР»СЊРєРѕ Р°РєС‚РёРІРЅР°СЏ РїРѕРґРїРёСЃРєР°.
+// Мод Vanta Skins (jar) для лаунчера/загрузчика на Python: только активная подписка.
 function handleSkinsJar(req, res) {
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РќСѓР¶РЅРѕ РІРѕР№С‚Рё РІ РїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅС‹Р№ Р°РєРєР°СѓРЅС‚.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Нужно войти в подтверждённый аккаунт.' });
   const ent = entitlementOf(user);
   if (!ent.active) {
     return sendJson(res, 402, {
       ok: false,
       code: 'SUBSCRIPTION_REQUIRED',
       error: ent.expired
-        ? 'РџРѕРґРїРёСЃРєР° Vanta Skins РёСЃС‚РµРєР»Р° вЂ” РїСЂРѕРґР»Рё РґРѕСЃС‚СѓРї, С‡С‚РѕР±С‹ РїРѕР»СѓС‡РёС‚СЊ РјРѕРґ.'
-        : 'РњРѕРґ Vanta Skins РґРѕСЃС‚СѓРїРµРЅ С‚РѕР»СЊРєРѕ СЃ Р°РєС‚РёРІРЅРѕР№ РїРѕРґРїРёСЃРєРѕР№. РћС„РѕСЂРјРё РґРѕСЃС‚СѓРї РёР»Рё Р°РєС‚РёРІРёСЂСѓР№ РєР»СЋС‡ Р°РєС‚РёРІР°С†РёРё.',
+        ? 'Подписка Vanta Skins истекла — продли доступ, чтобы получить мод.'
+        : 'Мод Vanta Skins доступен только с активной подпиской. Оформи доступ или активируй ключ активации.',
     });
   }
   audit(req, 'download-mod', { email: maskEmail(user.email), file: SKINS_JAR_NAME });
@@ -1675,7 +1675,7 @@ function handleSkinsJar(req, res) {
   res.end();
 }
 
-// ---------- РѕРґРЅРѕСЂР°Р·РѕРІС‹Рµ СЃСЃС‹Р»РєРё РЅР° СЃРєР°С‡РёРІР°РЅРёРµ Р»Р°СѓРЅС‡РµСЂР°/РјРѕРґР° ----------
+// ---------- одноразовые ссылки на скачивание лаунчера/мода ----------
 const downloadTickets = new Map();
 const DOWNLOAD_TICKET_TTL_MS = 10 * 60 * 1000;
 const DOWNLOAD_FILES = {
@@ -1684,7 +1684,7 @@ const DOWNLOAD_FILES = {
   jar: { name: SKINS_JAR_NAME, env: 'VANTA_SKINS_URL', file: SKINS_JAR_PATH },
 };
 
-// РЎСЃС‹Р»РєР° РїСЂРёРІСЏР·Р°РЅР° Рє Р°РєРєР°СѓРЅС‚Сѓ Рё РѕРґРЅРѕСЂР°Р·РѕРІР°СЏ: СЃРєРѕРїРёСЂРѕРІР°С‚СЊ РµС‘ Рё СЂР°Р·РґР°С‚СЊ РЅРµР»СЊР·СЏ.
+// Ссылка привязана к аккаунту и одноразовая: скопировать её и раздать нельзя.
 function makeDownloadLink(req, kind, email) {
   const now = Date.now();
   for (const [k, v] of downloadTickets) if (v.exp < now) downloadTickets.delete(k);
@@ -1699,20 +1699,20 @@ async function handleDownloadFile(req, res, url) {
   if (!ticket || ticket.exp < Date.now()) {
     return sendJson(res, 410, {
       ok: false, code: 'LINK_EXPIRED',
-      error: 'РЎСЃС‹Р»РєР° РЅР° СЃРєР°С‡РёРІР°РЅРёРµ СѓСЃС‚Р°СЂРµР»Р°. РќР°Р¶РјРё В«РЎРєР°С‡Р°С‚СЊВ» РµС‰С‘ СЂР°Р·.',
+      error: 'Ссылка на скачивание устарела. Нажми «Скачать» ещё раз.',
     });
   }
-  // РћРґРЅРѕСЂР°Р·РѕРІР°СЏ: РїРѕРІС‚РѕСЂРЅРѕ РїРѕ СЌС‚РѕР№ Р¶Рµ СЃСЃС‹Р»РєРµ С„Р°Р№Р» РЅРµ РѕС‚РґР°С‘С‚СЃСЏ.
+  // Одноразовая: повторно по этой же ссылке файл не отдаётся.
   downloadTickets.delete(id);
   const info = DOWNLOAD_FILES[ticket.kind];
-  if (!info) return sendJson(res, 404, { ok: false, error: 'РќРµРёР·РІРµСЃС‚РЅС‹Р№ С„Р°Р№Р».' });
+  if (!info) return sendJson(res, 404, { ok: false, error: 'Неизвестный файл.' });
   const user = readAccounts().find((u) => u.email === ticket.email);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РђРєРєР°СѓРЅС‚ РЅРµ РЅР°Р№РґРµРЅ.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Аккаунт не найден.' });
   const ent = entitlementOf(user);
   if (!ent.active) {
     return sendJson(res, 402, {
       ok: false, code: 'SUBSCRIPTION_REQUIRED',
-      error: 'РџРѕРґРїРёСЃРєР° Vanta Skins РЅРµР°РєС‚РёРІРЅР° вЂ” СЃРєР°С‡РёРІР°РЅРёРµ РЅРµРґРѕСЃС‚СѓРїРЅРѕ.',
+      error: 'Подписка Vanta Skins неактивна — скачивание недоступно.',
     });
   }
   audit(req, 'download-' + ticket.kind, { email: maskEmail(user.email), file: info.name });
@@ -1736,12 +1736,12 @@ async function handleDownloadFile(req, res, url) {
       console.error('[vanta-site] download proxy error:', err.message);
       return sendJson(res, 502, {
         ok: false,
-        error: 'РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ С„Р°Р№Р». РџРѕРїСЂРѕР±СѓР№ РµС‰С‘ СЂР°Р· С‡РµСЂРµР· РјРёРЅСѓС‚Сѓ.',
+        error: 'Не удалось получить файл. Попробуй ещё раз через минуту.',
       });
     }
   }
   if (!streamFile(res, info.file, info.name)) {
-    sendJson(res, 503, { ok: false, error: 'Р¤Р°Р№Р» РµС‰С‘ РЅРµ СЃРѕР±СЂР°РЅ РЅР° СЃРµСЂРІРµСЂРµ.' });
+    sendJson(res, 503, { ok: false, error: 'Файл ещё не собран на сервере.' });
   }
 }
 
@@ -1763,16 +1763,16 @@ async function handleAdminLogin(req, res) {
   const email = normalizeEmail(body.email);
   const password = String(body.password || '');
 
-  // Р’С…РѕРґ Р°РґРјРёРЅР°-Р°РєРєР°СѓРЅС‚Р°: РѕР±С‹С‡РЅР°СЏ РїРѕС‡С‚Р° Рё РїР°СЂРѕР»СЊ СЃР°Р№С‚Р°, РїСЂР°РІР° вЂ” РїРѕ СЃРїРёСЃРєСѓ admins.json.
+  // Вход админа-аккаунта: обычная почта и пароль сайта, права — по списку admins.json.
   if (email) {
     const user = readAccounts().find((u) => u.email === email);
     if (!user || !user.emailVerified || !verifyPassword(password, user)) {
       audit(req, 'admin-login-failed', { email: maskEmail(email) });
-      return sendJson(res, 401, { ok: false, code: 'ADMIN_BAD_PASSWORD', error: 'РќРµРІРµСЂРЅР°СЏ РїРѕС‡С‚Р° РёР»Рё РїР°СЂРѕР»СЊ.' });
+      return sendJson(res, 401, { ok: false, code: 'ADMIN_BAD_PASSWORD', error: 'Неверная почта или пароль.' });
     }
     if (!isAdminAccount(user)) {
       audit(req, 'admin-login-denied', { email: maskEmail(email) });
-      return sendJson(res, 403, { ok: false, code: 'NOT_ADMIN', error: 'РЈ СЌС‚РѕРіРѕ Р°РєРєР°СѓРЅС‚Р° РЅРµС‚ РїСЂР°РІ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР°.' });
+      return sendJson(res, 403, { ok: false, code: 'NOT_ADMIN', error: 'У этого аккаунта нет прав администратора.' });
     }
     const signed = signAdminToken(user);
     console.log('[vanta-site] admin login (account) ' + maskEmail(user.email));
@@ -1785,7 +1785,7 @@ async function handleAdminLogin(req, res) {
 
   if (!adminPasswordMatches(password)) {
     audit(req, 'admin-login-failed', { email: null });
-    return sendJson(res, 401, { ok: false, code: 'ADMIN_BAD_PASSWORD', error: 'РќРµРІРµСЂРЅС‹Р№ РїР°СЂРѕР»СЊ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР°.' });
+    return sendJson(res, 401, { ok: false, code: 'ADMIN_BAD_PASSWORD', error: 'Неверный пароль администратора.' });
   }
   const signed = signAdminToken(null);
   console.log('[vanta-site] admin login (password)');
@@ -1799,23 +1799,23 @@ async function handleAdminAdmins(req, res) {
   let body;
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   const value = clean(body.value || body.email || body.username, 254).toLowerCase();
-  if (!value) return sendJson(res, 400, { ok: false, error: 'РЈРєР°Р¶Рё РЅРёРє РёР»Рё РїРѕС‡С‚Сѓ Р°РєРєР°СѓРЅС‚Р°.' });
+  if (!value) return sendJson(res, 400, { ok: false, error: 'Укажи ник или почту аккаунта.' });
   const list = readAdminList();
   if (body.action === 'add') {
     if (!list.some((a) => a.value === value)) list.push({ value, addedAt: nowIso() });
     writeAdminList(list);
     console.log('[vanta-site] admin list: + ' + maskName(value) + ' (' + (session.email ? maskEmail(session.email) : 'password') + ')');
     audit(req, 'admin-list-add', { target: maskName(value), by: session.email ? maskEmail(session.email) : 'master' });
-    return sendJson(res, 200, { ok: true, admins: readAdminList(), message: 'Р”РѕСЃС‚СѓРї Рє Р°РґРјРёРЅРєРµ РІС‹РґР°РЅ: ' + value });
+    return sendJson(res, 200, { ok: true, admins: readAdminList(), message: 'Доступ к админке выдан: ' + value });
   }
   if (body.action === 'remove') {
     const next = list.filter((a) => a.value !== value);
     writeAdminList(next);
     console.log('[vanta-site] admin list: - ' + maskName(value) + ' (' + (session.email ? maskEmail(session.email) : 'password') + ')');
     audit(req, 'admin-list-remove', { target: maskName(value), by: session.email ? maskEmail(session.email) : 'master' });
-    return sendJson(res, 200, { ok: true, admins: readAdminList(), message: 'Р”РѕСЃС‚СѓРї Рє Р°РґРјРёРЅРєРµ СЃРЅСЏС‚: ' + value });
+    return sendJson(res, 200, { ok: true, admins: readAdminList(), message: 'Доступ к админке снят: ' + value });
   }
-  return sendJson(res, 400, { ok: false, error: 'РќРµРёР·РІРµСЃС‚РЅРѕРµ РґРµР№СЃС‚РІРёРµ.' });
+  return sendJson(res, 400, { ok: false, error: 'Неизвестное действие.' });
 }
 
 function handleAdminOverview(req, res) {
@@ -1883,7 +1883,7 @@ async function handleAdminSubscribe(req, res) {
   const accounts = readAccounts();
   const email = normalizeEmail(body.email);
   const user = accounts.find((u) => u.email === email);
-  if (!user) return sendJson(res, 404, { ok: false, error: 'РђРєРєР°СѓРЅС‚ СЃ С‚Р°РєРѕР№ РїРѕС‡С‚РѕР№ РЅРµ РЅР°Р№РґРµРЅ.' });
+  if (!user) return sendJson(res, 404, { ok: false, error: 'Аккаунт с такой почтой не найден.' });
   if (body.action === 'unsubscribe') {
     const sub = Object.assign({}, user.subscription || {});
     sub.active = false;
@@ -1893,7 +1893,7 @@ async function handleAdminSubscribe(req, res) {
     sub.lastActivatedAt = nowIso();
     user.subscription = sub;
     writeAccounts(accounts);
-    return sendJson(res, 200, { ok: true, user: publicUser(user), message: 'РџРѕРґРїРёСЃРєР° СЃРЅСЏС‚Р°.' });
+    return sendJson(res, 200, { ok: true, user: publicUser(user), message: 'Подписка снята.' });
   }
   const lifetime = !!body.lifetime;
   const days = Math.max(1, Math.min(3650, Math.round(Number(body.days) || 30)));
@@ -1901,7 +1901,7 @@ async function handleAdminSubscribe(req, res) {
   writeAccounts(accounts);
   console.log('[vanta-site] admin subscription:', maskEmail(email), '->', entitlementOf(user).label);
   audit(req, 'admin-subscription', { email: maskEmail(email), plan: entitlementOf(user).label });
-  sendJson(res, 200, { ok: true, user: publicUser(user), message: 'РџРѕРґРїРёСЃРєР° РѕР±РЅРѕРІР»РµРЅР°: ' + entitlementOf(user).label });
+  sendJson(res, 200, { ok: true, user: publicUser(user), message: 'Подписка обновлена: ' + entitlementOf(user).label });
 }
 
 async function handleAdminAccount(req, res) {
@@ -1912,36 +1912,36 @@ async function handleAdminAccount(req, res) {
   const accounts = readAccounts();
   const email = normalizeEmail(body.email);
   const idx = accounts.findIndex((u) => u.email === email);
-  if (idx < 0) return sendJson(res, 404, { ok: false, error: 'РђРєРєР°СѓРЅС‚ РЅРµ РЅР°Р№РґРµРЅ.' });
+  if (idx < 0) return sendJson(res, 404, { ok: false, error: 'Аккаунт не найден.' });
   const user = accounts[idx];
   if (body.action === 'ban') {
-    const reason = clean(body.reason, 200) || 'РЅР°СЂСѓС€РµРЅРёРµ РїСЂР°РІРёР»';
+    const reason = clean(body.reason, 200) || 'нарушение правил';
     user.banned = { at: nowIso(), by: session.email || 'master', reason };
     user.tokenEpoch = newTokenEpoch();
     writeAccounts(accounts);
     console.log('[vanta-site] admin banned account:', maskEmail(email));
     audit(req, 'admin-account-ban', { email: maskEmail(email), reason });
-    return sendJson(res, 200, { ok: true, message: 'РђРєРєР°СѓРЅС‚ Р·Р°Р±Р°РЅРµРЅ: ' + email + ' (' + reason + '). РЎРµСЃСЃРёРё СЃР±СЂРѕС€РµРЅС‹.' });
+    return sendJson(res, 200, { ok: true, message: 'Аккаунт забанен: ' + email + ' (' + reason + '). Сессии сброшены.' });
   }
   if (body.action === 'unban') {
     user.banned = null;
     writeAccounts(accounts);
     audit(req, 'admin-account-unban', { email: maskEmail(email) });
-    return sendJson(res, 200, { ok: true, message: 'РђРєРєР°СѓРЅС‚ СЂР°Р·Р±Р°РЅРµРЅ: ' + email });
+    return sendJson(res, 200, { ok: true, message: 'Аккаунт разбанен: ' + email });
   }
   if (body.action === 'revoke-sessions') {
     user.tokenEpoch = newTokenEpoch();
     writeAccounts(accounts);
-    return sendJson(res, 200, { ok: true, message: 'РЎРµСЃСЃРёРё Р·Р°РІРµСЂС€РµРЅС‹ вЂ” РЅР° РІСЃРµС… СѓСЃС‚СЂРѕР№СЃС‚РІР°С… РЅСѓР¶РЅРѕ РІРѕР№С‚Рё Р·Р°РЅРѕРІРѕ.' });
+    return sendJson(res, 200, { ok: true, message: 'Сессии завершены — на всех устройствах нужно войти заново.' });
   }
   if (body.action === 'delete') {
     accounts.splice(idx, 1);
     writeAccounts(accounts);
     console.log('[vanta-site] admin deleted account:', maskEmail(email));
   audit(req, 'admin-account-delete', { email: maskEmail(email) });
-    return sendJson(res, 200, { ok: true, message: 'РђРєРєР°СѓРЅС‚ СѓРґР°Р»С‘РЅ.' });
+    return sendJson(res, 200, { ok: true, message: 'Аккаунт удалён.' });
   }
-  sendJson(res, 400, { ok: false, error: 'РќРµРёР·РІРµСЃС‚РЅРѕРµ РґРµР№СЃС‚РІРёРµ.' });
+  sendJson(res, 400, { ok: false, error: 'Неизвестное действие.' });
 }
 
 async function handleAdminKeys(req, res) {
@@ -1975,7 +1975,7 @@ async function handleAdminKeys(req, res) {
   writeKeys(keys);
   console.log('[vanta-site] admin created keys:', created.length, lifetime ? '(lifetime)' : '(' + days + 'd)');
   audit(req, 'admin-keys-created', { count: created.length, lifetime: !!lifetime, days: lifetime ? null : days });
-  sendJson(res, 200, { ok: true, keys: created, message: 'РЎРѕР·РґР°РЅРѕ РєР»СЋС‡РµР№: ' + created.length });
+  sendJson(res, 200, { ok: true, keys: created, message: 'Создано ключей: ' + created.length });
 }
 
 async function handleAdminRevokeKey(req, res) {
@@ -1986,10 +1986,10 @@ async function handleAdminRevokeKey(req, res) {
   const id = clean(body.id, 40);
   const prefix = clean(body.prefix, 40).toUpperCase();
   const row = keys.find((k) => (id && k.id === id) || (prefix && k.prefix === prefix));
-  if (!row) return sendJson(res, 404, { ok: false, error: 'РљР»СЋС‡ РЅРµ РЅР°Р№РґРµРЅ.' });
+  if (!row) return sendJson(res, 404, { ok: false, error: 'Ключ не найден.' });
   row.revoked = true;
   writeKeys(keys);
-  sendJson(res, 200, { ok: true, message: 'РљР»СЋС‡ РѕС‚РѕР·РІР°РЅ.' });
+  sendJson(res, 200, { ok: true, message: 'Ключ отозван.' });
 }
 
 async function handleAdminPassword(req, res) {
@@ -1997,18 +1997,18 @@ async function handleAdminPassword(req, res) {
   let body;
   try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
   if (!adminPasswordMatches(body.currentPassword)) {
-    return sendJson(res, 403, { ok: false, error: 'РўРµРєСѓС‰РёР№ РїР°СЂРѕР»СЊ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР° РЅРµРІРµСЂРЅС‹Р№.' });
+    return sendJson(res, 403, { ok: false, error: 'Текущий пароль администратора неверный.' });
   }
   const next = typeof body.newPassword === 'string' ? body.newPassword : '';
   const weakAdmin = passwordProblem(next);
-  if (weakAdmin) return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'РџР°СЂРѕР»СЊ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР°: ' + weakAdmin });
+  if (weakAdmin) return sendJson(res, 400, { ok: false, code: 'WEAK_PASSWORD', error: 'Пароль администратора: ' + weakAdmin });
   saveAdminPassword(next);
   console.log('[vanta-site] admin password changed');
   audit(req, 'admin-password-changed', {});
-  sendJson(res, 200, { ok: true, message: 'РџР°СЂРѕР»СЊ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР° РёР·РјРµРЅС‘РЅ.' });
+  sendJson(res, 200, { ok: true, message: 'Пароль администратора изменён.' });
 }
 
-// РЈРґР°Р»РµРЅРёРµ РєР»СЋС‡Р° Р°РєС‚РёРІР°С†РёРё РёР· СЃРїРёСЃРєР° (Р±РµР·РІРѕР·РІСЂР°С‚РЅРѕ).
+// Удаление ключа активации из списка (безвозвратно).
 async function handleAdminDeleteKey(req, res) {
   if (!requireAdmin(req, res)) return;
   let body;
@@ -2017,16 +2017,16 @@ async function handleAdminDeleteKey(req, res) {
   const prefix = clean(body.prefix, 40).toUpperCase();
   const keys = readKeys();
   const idx = keys.findIndex((k) => (id && k.id === id) || (prefix && k.prefix === prefix));
-  if (idx < 0) return sendJson(res, 404, { ok: false, error: 'РљР»СЋС‡ РЅРµ РЅР°Р№РґРµРЅ.' });
+  if (idx < 0) return sendJson(res, 404, { ok: false, error: 'Ключ не найден.' });
   const [removed] = keys.splice(idx, 1);
   writeKeys(keys);
   console.log('[vanta-site] admin deleted key:', removed.prefix);
   audit(req, 'admin-key-deleted', { prefix: removed.prefix });
-  sendJson(res, 200, { ok: true, message: 'РљР»СЋС‡ СѓРґР°Р»С‘РЅ.' });
+  sendJson(res, 200, { ok: true, message: 'Ключ удалён.' });
 }
 
-// Р–СѓСЂРЅР°Р» СЃРѕР±С‹С‚РёР№ РІРёРґРёС‚ С‚РѕР»СЊРєРѕ РІР»Р°РґРµР»РµС† (РµРіРѕ Р°РєРєР°СѓРЅС‚ РІ СЃРїРёСЃРєРµ Р°РґРјРёРЅРѕРІ) вЂ”
-// РѕСЃС‚Р°Р»СЊРЅС‹Рј Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР°Рј РѕС‚РґР°С‘Рј 403.
+// Журнал событий видит только владелец (его аккаунт в списке админов) —
+// остальным администраторам отдаём 403.
 const LOGS_OWNER_EMAILS = String(process.env.VANTA_LOGS_OWNER_EMAIL || 'magnij434@gmail.com')
   .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
@@ -2034,22 +2034,22 @@ function handleAdminLogs(req, res, url) {
   const session = requireAdmin(req, res);
   if (!session) return;
   if (session.kind === 'account' && session.email && LOGS_OWNER_EMAILS.indexOf(String(session.email).toLowerCase()) < 0) {
-    return sendJson(res, 403, { ok: false, code: 'LOGS_FORBIDDEN', error: 'Р–СѓСЂРЅР°Р» СЃРѕР±С‹С‚РёР№ РґРѕСЃС‚СѓРїРµРЅ С‚РѕР»СЊРєРѕ РІР»Р°РґРµР»СЊС†Сѓ СЃР°Р№С‚Р°.' });
+    return sendJson(res, 403, { ok: false, code: 'LOGS_FORBIDDEN', error: 'Журнал событий доступен только владельцу сайта.' });
   }
   const limit = Number((url && url.searchParams && url.searchParams.get('limit')) || 200);
   const events = readAudit(limit);
   sendJson(res, 200, { ok: true, now: nowIso(), dir: LOG_DIR, count: events.length, events });
 }
 
-// РџСЂРѕРІРµСЂРєР° РїРѕС‡С‚РѕРІРѕРіРѕ РєР°РЅР°Р»Р°: РѕС‚РїСЂР°РІР»СЏРµС‚ РїРёСЃСЊРјРѕ РІР»Р°РґРµР»СЊС†Сѓ Рё РіРѕРІРѕСЂРёС‚, РєР°РєРёРј РєР°РЅР°Р»РѕРј СѓС€Р»Рѕ.
+// Проверка почтового канала: отправляет письмо владельцу и говорит, каким каналом ушло.
 async function handleAdminMailTest(req, res) {
   const session = requireAdmin(req, res);
   if (!session) return;
   const api = mailApiConfig();
   const out = await sendNoticeEmail({
     to: ADMIN_NOTIFY_TO,
-    subject: 'Vanta Skins В· РїСЂРѕРІРµСЂРєР° РїРѕС‡С‚С‹',
-    text: 'Р­С‚Рѕ С‚РµСЃС‚РѕРІРѕРµ РїРёСЃСЊРјРѕ СЃ СЃР°Р№С‚Р° Vanta Skins.\nР’СЂРµРјСЏ: ' + nowIso() + '\nРљР°РЅР°Р»: ' + (api.key ? api.provider + ' (HTTPS)' : 'SMTP') + '\nР•СЃР»Рё С‚С‹ СЌС‚Рѕ С‡РёС‚Р°РµС€СЊ вЂ” РїРѕС‡С‚Р° СЂР°Р±РѕС‚Р°РµС‚.',
+    subject: 'Vanta Skins · проверка почты',
+    text: 'Это тестовое письмо с сайта Vanta Skins.\nВремя: ' + nowIso() + '\nКанал: ' + (api.key ? api.provider + ' (HTTPS)' : 'SMTP') + '\nЕсли ты это читаешь — почта работает.',
     dataDir: DATA_DIR,
   });
   sendJson(res, 200, {
@@ -2062,7 +2062,7 @@ async function handleAdminMailTest(req, res) {
   });
 }
 
-// ---------- РЅР°СЃС‚СЂРѕР№РєРё РїРѕС‡С‚С‹ РёР· Р°РґРјРёРЅРєРё (data/mail.json) ----------
+// ---------- настройки почты из админки (data/mail.json) ----------
 const MAIL_CFG_FILE = path.join(DATA_DIR, 'mail.json');
 const MAIL_ENV_MAP = {
   host: 'VANTA_SMTP_HOST', port: 'VANTA_SMTP_PORT', secure: 'VANTA_SMTP_SECURE',
@@ -2084,7 +2084,7 @@ function applyMailCfgToEnv(cfg) {
 function maskSecret(v) {
   const s = String(v || '');
   if (!s) return '';
-  return s.length <= 8 ? 'вЂўвЂўвЂўвЂў' : s.slice(0, 4) + 'вЂўвЂўвЂўвЂў' + s.slice(-4);
+  return s.length <= 8 ? '••••' : s.slice(0, 4) + '••••' + s.slice(-4);
 }
 function mailConfigState() {
   const cfg = readMailCfgFile();
@@ -2113,27 +2113,27 @@ async function handleAdminMailConfig(req, res) {
     writeJsonAtomic(MAIL_CFG_FILE, cfg);
     for (const k of Object.keys(MAIL_ENV_MAP)) delete process.env[MAIL_ENV_MAP[k]];
     audit(req, 'admin-mail-config', { action: 'clear' });
-    return sendJson(res, 200, { ok: true, mail: mailConfigState(), message: 'РќР°СЃС‚СЂРѕР№РєРё РїРѕС‡С‚С‹ РѕС‡РёС‰РµРЅС‹.' });
+    return sendJson(res, 200, { ok: true, mail: mailConfigState(), message: 'Настройки почты очищены.' });
   }
   const provider = String(body.provider || cfg.provider || 'brevo').toLowerCase();
-  if (['brevo', 'resend'].indexOf(provider) < 0) return sendJson(res, 400, { ok: false, error: 'РџСЂРѕРІР°Р№РґРµСЂ: brevo РёР»Рё resend.' });
+  if (['brevo', 'resend'].indexOf(provider) < 0) return sendJson(res, 400, { ok: false, error: 'Провайдер: brevo или resend.' });
   const key = String(body.apiKey || '').trim();
   const from = String(body.from || '').trim();
-  if (from && !EMAIL_RE.test(extractMailAddress(from))) return sendJson(res, 400, { ok: false, error: 'РџРѕС‡С‚Р° РѕС‚РїСЂР°РІРёС‚РµР»СЏ СѓРєР°Р·Р°РЅР° РЅРµРІРµСЂРЅРѕ.' });
+  if (from && !EMAIL_RE.test(extractMailAddress(from))) return sendJson(res, 400, { ok: false, error: 'Почта отправителя указана неверно.' });
   if (key) cfg.apiKey = key;
   cfg.provider = provider;
   if (from) cfg.apiFrom = from;
   writeJsonAtomic(MAIL_CFG_FILE, cfg);
   applyMailCfgToEnv(cfg);
   audit(req, 'admin-mail-config', { action: 'save', provider, hasKey: !!cfg.apiKey });
-  sendJson(res, 200, { ok: true, mail: mailConfigState(), message: 'РќР°СЃС‚СЂРѕР№РєРё РїРѕС‡С‚С‹ СЃРѕС…СЂР°РЅРµРЅС‹.' });
+  sendJson(res, 200, { ok: true, mail: mailConfigState(), message: 'Настройки почты сохранены.' });
 }
 function extractMailAddress(v) {
   const m = /<([^>]+)>/.exec(String(v || ''));
   return (m ? m[1] : String(v || '')).trim();
 }
 
-// ---------- РїРµСЂСЃРѕРЅР°Р»СЊРЅС‹Р№ Р·Р°С€РёС„СЂРѕРІР°РЅРЅС‹Р№ Python-СЃРєСЂРёРїС‚ ----------
+// ---------- персональный зашифрованный Python-скрипт ----------
 
 function randomIdent(prefix) {
   const abc = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -2143,36 +2143,36 @@ function randomIdent(prefix) {
   return s;
 }
 
-// РЎРѕР±РёСЂР°РµС‚ РќРћР’Р«Р™ С„Р°Р№Р» РЅР° РєР°Р¶РґСѓСЋ Р·Р°РіСЂСѓР·РєСѓ: СЃРІРѕР№ РєР»СЋС‡, СЃРІРѕСЏ РґР»РёРЅР° РєР»СЋС‡Р°, СЃРІРѕСЏ СЃС‚РµРїРµРЅСЊ СЃР¶Р°С‚РёСЏ,
-// РѕРґРёРЅ РёР»Рё РґРІР° РїСЂРѕС…РѕРґР° zlib, 3вЂ“6 С€РёС„СЂРѕРІР°РЅРЅС‹С… РєСѓСЃРєРѕРІ РІ СЃР»СѓС‡Р°Р№РЅРѕРј РїРѕСЂСЏРґРєРµ, hex РёР»Рё base64
-// Рё РѕРґРёРЅ РёР· С‚СЂС‘С… СЃРїРѕСЃРѕР±РѕРІ XOR вЂ” РїРѕСЌС‚РѕРјСѓ РґРІР° СЃРєСЂРёРїС‚Р° РѕРґРЅРѕРіРѕ Р°РєРєР°СѓРЅС‚Р° РЅРµ РїРѕС…РѕР¶Рё РґСЂСѓРі РЅР° РґСЂСѓРіР°.
+// Собирает НОВЫЙ файл на каждую загрузку: свой ключ, своя длина ключа, своя степень сжатия,
+// один или два прохода zlib, 3–6 шифрованных кусков в случайном порядке, hex или base64
+// и один из трёх способов XOR — поэтому два скрипта одного аккаунта не похожи друг на друга.
 function buildEncryptedLoader(req, user) {
   const source = fs.readFileSync(LOADER_PATH, 'utf8');
   const site = publicUrlOf(req);
   const scriptId = crypto.randomBytes(6).toString('hex');
-  // Р’ СЃРєСЂРёРїС‚ РІС€РёРІР°РµС‚СЃСЏ Р°РґСЂРµСЃ СЃР°Р№С‚Р°, СЃ РєРѕС‚РѕСЂРѕРіРѕ РµРіРѕ СЃРєР°С‡Р°Р»Рё (РёР»Рё Р±РѕРµРІРѕР№ Р°РґСЂРµСЃ РёР· РєРѕРЅСЃС‚Р°РЅС‚С‹/РїРµСЂРµРјРµРЅРЅРѕР№).
+  // В скрипт вшивается адрес сайта, с которого его скачали (или боевой адрес из константы/переменной).
   let code = source.split(DEFAULT_SITE_URL).join(site).split('http://localhost:5088').join(site);
-  code += '\n# Vanta Skins loader В· ' + user.email + ' В· ' + scriptId + ' В· ' + nowIso() + '\n';
+  code += '\n# Vanta Skins loader · ' + user.email + ' · ' + scriptId + ' · ' + nowIso() + '\n';
 
   const passes = crypto.randomInt(2) === 0 ? 1 : 2;
   let packed = zlib.deflateSync(Buffer.from(code, 'utf8'), { level: 1 + crypto.randomInt(9) });
   if (passes === 2) packed = zlib.deflateSync(packed, { level: 2 + crypto.randomInt(8) });
 
-  const keyLen = 16 + crypto.randomInt(49);               // 16..64 Р±Р°Р№С‚Р°
+  const keyLen = 16 + crypto.randomInt(49);               // 16..64 байта
   const key = crypto.randomBytes(keyLen);
   const stream = crypto.createHash('shake256', { outputLength: packed.length }).update(key).digest();
   const cipher = Buffer.alloc(packed.length);
   for (let i = 0; i < packed.length; i++) cipher[i] = packed[i] ^ stream[i];
 
   const encoding = crypto.randomInt(2) === 0 ? 'hex' : 'base64';
-  const chunkCount = 3 + crypto.randomInt(4);             // 3..6 С‡Р°СЃС‚РµР№
+  const chunkCount = 3 + crypto.randomInt(4);             // 3..6 частей
   const chunkSize = Math.ceil(cipher.length / chunkCount);
   const parts = [];
   for (let i = 0, at = 0; at < cipher.length; i++, at += chunkSize) {
     const slice = cipher.subarray(at, Math.min(at + chunkSize, cipher.length));
     parts.push({ i, text: encoding === 'hex' ? slice.toString('hex') : slice.toString('base64') });
   }
-  for (let i = parts.length - 1; i > 0; i--) {             // РїРµСЂРµРјРµС€РёРІР°РµРј РїРѕСЂСЏРґРѕРє С‡Р°СЃС‚РµР№
+  for (let i = parts.length - 1; i > 0; i--) {             // перемешиваем порядок частей
     const j = crypto.randomInt(i + 1);
     const tmp = parts[i]; parts[i] = parts[j]; parts[j] = tmp;
   }
@@ -2187,7 +2187,7 @@ function buildEncryptedLoader(req, user) {
   const xorStyle = crypto.randomInt(3);
   const lines = [
     '#!/usr/bin/env python3',
-    '# Vanta Skins loader В· ' + scriptId,
+    '# Vanta Skins loader · ' + scriptId,
     '',
     'import base64 as ' + b64 + ', hashlib as ' + hs + ', zlib as ' + zl,
     k + ' = bytes.fromhex("' + key.toString('hex') + '")',
@@ -2214,7 +2214,7 @@ function buildEncryptedLoader(req, user) {
     'exec(compile(' + o + ', "vanta_loader.py", "exec"), {"__name__": "__main__"})',
   );
 
-  // РќРµРјРЅРѕРіРѕ В«РјСѓСЃРѕСЂР°В» РґР»СЏ РЅРµРїРѕС…РѕР¶РµСЃС‚Рё С„Р°Р№Р»РѕРІ.
+  // Немного «мусора» для непохожести файлов.
   if (crypto.randomInt(2) === 0) {
     lines.splice(1, 0, '# ' + crypto.randomBytes(6 + crypto.randomInt(12)).toString('hex'));
   }
@@ -2226,26 +2226,26 @@ function buildEncryptedLoader(req, user) {
 function handleDownloadScript(req, res) {
   const accounts = readAccounts();
   const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'РќСѓР¶РЅРѕ РІРѕР№С‚Рё РІ РїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅС‹Р№ Р°РєРєР°СѓРЅС‚.' });
+  if (!user) return sendJson(res, 401, { ok: false, error: 'Нужно войти в подтверждённый аккаунт.' });
   const ent = entitlementOf(user);
   if (!ent.active) {
     return sendJson(res, 402, {
       ok: false,
       code: 'SUBSCRIPTION_REQUIRED',
       error: ent.expired
-        ? 'РџРѕРґРїРёСЃРєР° Vanta Skins РёСЃС‚РµРєР»Р° вЂ” РїСЂРѕРґР»Рё РґРѕСЃС‚СѓРї, С‡С‚РѕР±С‹ РїРѕР»СѓС‡РёС‚СЊ СЃРєСЂРёРїС‚.'
-        : 'РЎРєСЂРёРїС‚-Р·Р°РіСЂСѓР·С‡РёРє РґРѕСЃС‚СѓРїРµРЅ С‚РѕР»СЊРєРѕ СЃ Р°РєС‚РёРІРЅРѕР№ РїРѕРґРїРёСЃРєРѕР№ Vanta Skins.',
+        ? 'Подписка Vanta Skins истекла — продли доступ, чтобы получить скрипт.'
+        : 'Скрипт-загрузчик доступен только с активной подпиской Vanta Skins.',
     });
   }
   if (!fs.existsSync(LOADER_PATH)) {
-    return sendJson(res, 503, { ok: false, error: 'Р—Р°РіСЂСѓР·С‡РёРє РµС‰С‘ РЅРµ СѓСЃС‚Р°РЅРѕРІР»РµРЅ РЅР° СЃРµСЂРІРµСЂРµ.' });
+    return sendJson(res, 503, { ok: false, error: 'Загрузчик ещё не установлен на сервере.' });
   }
   let made;
   try {
     made = buildEncryptedLoader(req, user);
   } catch (err) {
     console.error('[vanta-site] script build error:', err);
-    return sendJson(res, 500, { ok: false, error: 'РќРµ СѓРґР°Р»РѕСЃСЊ СЃРѕР±СЂР°С‚СЊ СЃРєСЂРёРїС‚.' });
+    return sendJson(res, 500, { ok: false, error: 'Не удалось собрать скрипт.' });
   }
   const fileName = 'vanta_skins_' + crypto.randomBytes(4).toString('hex') + '.py';
   const scripts = readScripts();
@@ -2264,7 +2264,7 @@ function handleDownloadScript(req, res) {
   res.end(buf);
 }
 
-// ---------- Р·Р°С‰РёС‚Р° РѕС‚ С„Р»СѓРґР° / DoS (token bucket + С‡С‘СЂРЅС‹Р№ СЃРїРёСЃРѕРє) ----------
+// ---------- защита от флуда / DoS (token bucket + чёрный список) ----------
 const GUARD = {
   ipCapacity: 120, ipWindowMs: 10000,
   authCapacity: 24, authWindowMs: 60000,
@@ -2316,24 +2316,24 @@ function guardVerdict(req) {
   const ip = clientIpOf(req);
   const until = GUARD.banned.get(ip);
   if (until) {
-    if (until > now) return { allow: false, status: 429, message: 'РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ Р·Р°РїСЂРѕСЃРѕРІ. РџРѕРїСЂРѕР±СѓР№ РїРѕР·Р¶Рµ.' };
+    if (until > now) return { allow: false, status: 429, message: 'Слишком много запросов. Попробуй позже.' };
     GUARD.banned.delete(ip);
   }
   if (GUARD.inflight >= GUARD.maxInflight) {
-    return { allow: false, status: 503, message: 'РЎРµСЂРІРµСЂ РїРµСЂРµРіСЂСѓР¶РµРЅ. РџРѕРїСЂРѕР±СѓР№ С‡РµСЂРµР· РЅРµСЃРєРѕР»СЊРєРѕ СЃРµРєСѓРЅРґ.' };
+    return { allow: false, status: 503, message: 'Сервер перегружен. Попробуй через несколько секунд.' };
   }
   guardSweep();
   const sensitive = GUARD_AUTH_PATHS.some((p) => path.startsWith(p));
   if (!guardBucket(GUARD.ip, ip, GUARD.ipCapacity, GUARD.ipWindowMs)) {
     guardStrike(ip);
-    return { allow: false, status: 429, message: 'РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ Р·Р°РїСЂРѕСЃРѕРІ. РќРµРјРЅРѕРіРѕ РїРѕРґРѕР¶РґРё.' };
+    return { allow: false, status: 429, message: 'Слишком много запросов. Немного подожди.' };
   }
   if (sensitive && !guardBucket(GUARD.auth, ip, GUARD.authCapacity, GUARD.authWindowMs)) {
     guardStrike(ip, 3);
-    return { allow: false, status: 429, message: 'РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ РїРѕРїС‹С‚РѕРє. РџРѕРїСЂРѕР±СѓР№ С‡РµСЂРµР· РјРёРЅСѓС‚Сѓ.' };
+    return { allow: false, status: 429, message: 'Слишком много попыток. Попробуй через минуту.' };
   }
   if (!guardBucket(GUARD.global, 'global', GUARD.globalCapacity, GUARD.globalWindowMs)) {
-    return { allow: false, status: 503, message: 'РЎР°Р№С‚ РїРѕРґ РЅР°РіСЂСѓР·РєРѕР№. РџРѕРїСЂРѕР±СѓР№ С‡РµСЂРµР· РЅРµСЃРєРѕР»СЊРєРѕ СЃРµРєСѓРЅРґ.' };
+    return { allow: false, status: 503, message: 'Сайт под нагрузкой. Попробуй через несколько секунд.' };
   }
   GUARD.inflight += 1;
   return { allow: true };
@@ -2363,47 +2363,11 @@ function guardDeny(req, res, verdict) {
       'Retry-After': '30',
       'Connection': 'close',
     });
-    res.end(JSON.stringify({ ok: false, code: 'RATE_LIMITED', error: verdict.message || 'РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ Р·Р°РїСЂРѕСЃРѕРІ.' }));
+    res.end(JSON.stringify({ ok: false, code: 'RATE_LIMITED', error: verdict.message || 'Слишком много запросов.' }));
   } catch (e) { try { req.destroy(); } catch (e2) {} }
 }
 
 // ---------- server ----------
-// ---------- Р»РѕРІСѓС€РєР° РґР»СЏ РєСЂСЏРєРµСЂРѕРІ ----------
-const TROLL_FILE = path.join(PUBLIC_DIR, 'troll.html');
-let trollCache = null;
-
-function crackerProbe(pathname, rawUrl) {
-  const p = String(pathname || '').toLowerCase();
-  const raw = String(rawUrl || '').toLowerCase();
-  if (/(^|[\/\\])\.\.([\/\\]|$)|%2e%2e|%252e/.test(raw)) return true;
-  if (/(^|\/)\.(env|git|svn|hg|ssh|aws|npmrc|htpasswd|htaccess|ds_store)/.test(p)) return true;
-  if (/\/(wp-admin|wp-login|wp-content|xmlrpc|phpmyadmin|pma|adminer|myadmin|shell|webshell|c99|r57|wso|backdoor|vendor\/phpunit)/.test(p)) return true;
-  if (/(^|\/)(server|app|index|main|config|settings|package|package-lock|tsconfig|credentials|secrets|secret|backup|dump|db|database|site|loader|vanta_loader|accounts|keys)\.(js|mjs|cjs|ts|json|py|bak|old|orig|sql|zip|rar|tar|gz|yml|yaml|txt|log|env)/.test(p)) return true;
-  if (/\.(sql|bak|backup|old|orig|swp|swo|zip|rar|7z|tar|gz|env|ini|conf|log)$/.test(p)) return true;
-  if (/\/(etc\/passwd|etc\/shadow|proc\/self\/environ|windows\/win\.ini)/.test(p)) return true;
-  if (/(view-source|[?&]source|source=|__debug|__source|phpinfo)/.test(raw)) return true;
-  if (p === '/api' || p === '/api/' || p === '/.git') return true;
-  return false;
-}
-
-function sendTrollPage(req, res, method) {
-  try {
-    if (!trollCache) trollCache = fs.readFileSync(TROLL_FILE);
-    try { audit(req, 'cracker-probe', { path: String(req.url || '').slice(0, 180) }); } catch (e) {}
-    res.writeHead(200, {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Length': trollCache.length,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
-    });
-    res.end(method === 'HEAD' ? undefined : trollCache);
-  } catch (err) {
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('С‚С‹ С‚СѓРїРѕР№ РєСЂСЏРєРµСЂ :)');
-  }
-}
-
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
   const pathname = decodeURIComponent(url.pathname);
@@ -2435,7 +2399,7 @@ const server = http.createServer(async (req, res) => {
         let body;
         try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
         if (!clickCaptcha(body && body.id)) {
-          return sendJson(res, 400, { ok: false, code: 'CAPTCHA', error: 'РџСЂРѕРІРµСЂРєР° СѓСЃС‚Р°СЂРµР»Р°. РќР°Р¶РјРё РЅР° РіР°Р»РѕС‡РєСѓ РµС‰С‘ СЂР°Р·.' });
+          return sendJson(res, 400, { ok: false, code: 'CAPTCHA', error: 'Проверка устарела. Нажми на галочку ещё раз.' });
         }
         return sendJson(res, 200, { ok: true });
       }
@@ -2482,10 +2446,10 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
   if (pathname === '/api/admin/mail/test' && method === 'POST') return await handleAdminMailTest(req, res);
   if (pathname === '/api/admin/mail' && method === 'GET') return await handleAdminMailConfig(req, res);
   if (pathname === '/api/admin/mail' && method === 'POST') return await handleAdminMailConfig(req, res);
-      return sendJson(res, 404, { ok: false, error: 'РќРµРёР·РІРµСЃС‚РЅС‹Р№ РјРµС‚РѕРґ API.' });
+      return sendJson(res, 404, { ok: false, error: 'Неизвестный метод API.' });
     } catch (err) {
       console.error('[vanta-site] api error:', err);
-      if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Р’РЅСѓС‚СЂРµРЅРЅСЏСЏ РѕС€РёР±РєР° СЃРµСЂРІРµСЂР°.' });
+      if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Внутренняя ошибка сервера.' });
       else res.end();
       return;
     }
@@ -2497,8 +2461,6 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
     return;
   }
 
-  // Р›РѕРІСѓС€РєР° РґР»СЏ В«РєСЂСЏРєРµСЂРѕРІВ»: С‚РєРЅСѓС‚ РІ РёСЃС…РѕРґРЅРёРєРё, Р±СЌРєР°РїС‹, .git вЂ” РїРѕР»СѓС‡РёС‚ С€СѓС‚РѕС‡РЅСѓСЋ СЃС‚СЂР°РЅРёС†Сѓ.
-  if (crackerProbe(pathname, req.url)) return sendTrollPage(req, res, method);
   if (pathname === '/' || pathname === '/index.html') {
     try {
       const data = fs.readFileSync(INDEX_FILE);
@@ -2577,7 +2539,7 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
   res.end('Not Found');
 });
 
-// РќР° С…РѕСЃС‚РёРЅРіРµ РґРёСЃРє РјРѕР¶РµС‚ СЃС‚РёСЂР°С‚СЊСЃСЏ: РїРµСЂРµРґ РїРµСЂРІС‹Рј Р·Р°РїСЂРѕСЃРѕРј Р·Р°Р±РёСЂР°РµРј РґР°РЅРЅС‹Рµ РёР· GitHub.
+// На хостинге диск может стираться: перед первым запросом забираем данные из GitHub.
 const datasync = require('./datasync');
 const canListen = (message) => {
   console.log('[vanta-site] Vanta Skins site: http://localhost:' + PORT);
@@ -2594,7 +2556,7 @@ const canListen = (message) => {
   initAdmin();
   console.log('[vanta-site] data dir: ' + DATA_DIR);
   console.log('[vanta-site] email: ' + ((process.env.VANTA_SMTP_HOST || '').trim() ? 'SMTP ' + process.env.VANTA_SMTP_HOST : 'DEV mode (no VANTA_SMTP_HOST -> data/outbox)'));
-  console.log('[vanta-site] telegram bot: ' + ((process.env.VANTA_TG_TOKEN || '').trim() ? 'ON' + ((process.env.VANTA_TG_CHAT || '').trim() ? ' chat ' + process.env.VANTA_TG_CHAT : ' (chat id РїРѕРґС…РІР°С‚РёС‚СЃСЏ РёР· СЃРѕРѕР±С‰РµРЅРёСЏ Р±РѕС‚Сѓ)') : 'off'));
+  console.log('[vanta-site] telegram bot: ' + ((process.env.VANTA_TG_TOKEN || '').trim() ? 'ON' + ((process.env.VANTA_TG_CHAT || '').trim() ? ' chat ' + process.env.VANTA_TG_CHAT : ' (chat id подхватится из сообщения боту)') : 'off'));
   console.log('[vanta-site] skins key file: ' + SKINS_KEY_FILE + ' (sha256 fingerprint ' + crypto.createHash('sha256').update(Buffer.from(SKINS_KEY_HEX, 'hex')).digest('hex').slice(0, 12) + ')');
   console.log('[vanta-site] launcher: ' + LAUNCHER_PATH + (fs.existsSync(LAUNCHER_PATH) ? ' (OK)' : ' (NOT BUILT YET)'));
   if (startTelegramBot()) console.log('[vanta-site] telegram bot polling started');
