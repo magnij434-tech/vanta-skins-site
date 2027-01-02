@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Vanta Skins Loader</title>
+<style>
+@font-face{font-family:Manrope;font-weight:500;font-display:swap;src:url(https://vanta-skins.onrender.com/loader/fonts/Manrope-500.ttf) format("truetype")}
+@font-face{font-family:Manrope;font-weight:700;font-display:swap;src:url(https://vanta-skins.onrender.com/loader/fonts/Manrope-700.ttf) format("truetype")}
+@font-face{font-family:Unbounded;font-weight:600;font-display:swap;src:url(https://vanta-skins.onrender.com/loader/fonts/Unbounded-600.ttf) format("truetype")}
+
+:root{
+  --bg:#0A0812; --panel:rgba(21,17,33,.72); --panel2:rgba(30,24,49,.6);
+  --border:rgba(169,137,255,.13); --border2:rgba(169,137,255,.26);
+  --text:#EFEAFB; --muted:#9A93B5; --dim:#665E82;
+  --accent:#A989FF; --accent2:#5A31D6; --accent3:#7B4DFF;
+  --ok:#63E6A0; --warn:#FFB454; --err:#FF6B7A;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; color:var(--text); overflow:hidden; user-select:none;
+  font-family:Manrope,"Segoe UI",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+  background:
+    radial-gradient(900px 520px at 82% -14%, rgba(123,77,255,.38), transparent 62%),
+    radial-gradient(760px 460px at 6% 108%, rgba(90,49,214,.28), transparent 64%),
+    linear-gradient(180deg,#0B0914 0%,#0E0A1C 55%,#09070F 100%);
+  background-attachment:fixed;
+}
+body::after{
+  content:""; position:fixed; inset:0; pointer-events:none; opacity:.35;
+  background-image:linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+                   linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+  background-size:64px 64px;
+  mask-image:radial-gradient(900px 500px at 50% 0%, #000 22%, transparent 78%);
+}
+.wrap{position:relative; z-index:1; height:100%; display:flex; flex-direction:column; gap:14px; padding:20px 24px 16px}
+
+/* ---------- header ---------- */
+header{display:flex; align-items:center; gap:14px; padding-bottom:2px}
+.logo{width:42px; height:42px; flex:none; filter:drop-shadow(0 0 18px rgba(169,137,255,.55))}
+.brand h1{margin:0; font-family:Unbounded,sans-serif; font-weight:600; font-size:21px; letter-spacing:.01em}
+.brand p{margin:3px 0 0; font-size:10px; letter-spacing:.22em; color:var(--dim); text-transform:uppercase}
+.badge{margin-left:auto; padding:7px 13px; border-radius:999px; font-size:10px; letter-spacing:.12em;
+  color:var(--muted); background:var(--panel); border:1px solid var(--border)}
+
+/* ---------- status ---------- */
+.status{
+  display:grid; grid-template-columns:1fr auto; gap:18px; align-items:center;
+  padding:20px 22px; border-radius:22px; border:1px solid var(--border);
+  background:linear-gradient(160deg, rgba(30,23,52,.86), rgba(16,12,27,.8));
+  box-shadow:0 24px 60px -30px rgba(90,49,214,.75), inset 0 1px 0 rgba(255,255,255,.04);
+  backdrop-filter:blur(14px);
+}
+.st-top{display:flex; align-items:center; gap:14px}
+.dot{position:relative; width:16px; height:16px; border-radius:50%; flex:none; background:var(--dim); transition:background .3s}
+.dot::after{content:""; position:absolute; inset:-8px; border-radius:50%; border:1px solid currentColor; opacity:.35; animation:pulse 1.9s ease-out infinite}
+.dot.ok{background:var(--ok); color:var(--ok)} .dot.warn{background:var(--warn); color:var(--warn)}
+.dot.err{background:var(--err); color:var(--err)} .dot.work{background:var(--accent); color:var(--accent)}
+.dot.idle{color:rgba(140,132,170,.6)}
+@keyframes pulse{0%{transform:scale(.7); opacity:.55} 70%{transform:scale(1.5); opacity:0} 100%{opacity:0}}
+#statusName{font-family:Unbounded,sans-serif; font-weight:600; font-size:26px; letter-spacing:.02em; line-height:1}
+#statusHint{margin-top:9px; font-size:13px; color:var(--muted)}
+.ring-box{display:flex; flex-direction:column; align-items:center; gap:6px; padding-right:4px}
+.ring{width:74px; height:74px; transform:rotate(-90deg)}
+.ring circle{fill:none; stroke-width:6; stroke-linecap:round}
+.ring .bg{stroke:rgba(255,255,255,.08)}
+.ring .fg{stroke:url(#grad); transition:stroke-dashoffset .5s cubic-bezier(.4,0,.2,1)}
+.ring-pct{position:relative; margin-top:-52px; font-family:Unbounded,sans-serif; font-size:15px}
+.ring-cap{font-size:9px; letter-spacing:.2em; color:var(--dim); margin-top:26px}
+
+/* ---------- metrics ---------- */
+.metrics{display:grid; grid-template-columns:repeat(4,1fr); gap:12px}
+.card{padding:14px 16px; border-radius:16px; border:1px solid var(--border); background:var(--panel);
+  backdrop-filter:blur(10px); min-width:0}
+.card .cap{font-size:9px; letter-spacing:.2em; color:var(--dim); text-transform:uppercase}
+.card .val{margin-top:8px; font-size:15px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.card .val.ok{color:var(--ok)} .card .val.warn{color:var(--warn)} .card .val.err{color:var(--err)}
+
+/* ---------- account ---------- */
+.account{display:flex; gap:10px; align-items:center}
+input{
+  flex:1 1 0; min-width:0; height:42px; padding:0 14px; border-radius:13px; color:var(--text);
+  background:rgba(16,12,26,.85); border:1px solid var(--border); font-family:inherit; font-size:13px;
+  outline:none; transition:border-color .18s, box-shadow .18s;
+}
+input::placeholder{color:var(--dim)}
+input:focus{border-color:var(--border2); box-shadow:0 0 0 4px rgba(169,137,255,.12)}
+input.short{flex:0 0 170px}
+.btn{
+  height:42px; padding:0 18px; border-radius:13px; border:1px solid var(--border); cursor:pointer;
+  background:var(--panel); color:var(--muted); font-family:inherit; font-weight:700; font-size:12px;
+  letter-spacing:.1em; transition:transform .15s, background .15s, color .15s, border-color .15s;
+}
+.btn:hover{color:#fff; border-color:var(--border2); background:rgba(35,26,58,.9)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:linear-gradient(135deg,#6D45F5,#5A31D6); color:#F4EFFF; border-color:transparent;
+  box-shadow:0 10px 28px -12px rgba(123,77,255,.9)}
+.btn.primary:hover{background:linear-gradient(135deg,#7C56FF,#6839EC)}
+.btn[disabled]{opacity:.5; cursor:default; transform:none}
+
+/* ---------- load ---------- */
+#load{
+  position:relative; height:60px; border-radius:18px; border:1px solid rgba(169,137,255,.35); cursor:pointer;
+  background:linear-gradient(120deg,#5E36DE 0%,#7B4DFF 50%,#5E36DE 100%); background-size:200% 100%;
+  color:#F7F3FF; font-family:Unbounded,sans-serif; font-weight:600; font-size:16px; letter-spacing:.26em;
+  box-shadow:0 22px 48px -22px rgba(123,77,255,.95), inset 0 1px 0 rgba(255,255,255,.22);
+  transition:transform .16s, box-shadow .2s, background-position .6s, opacity .2s;
+}
+#load:hover{transform:translateY(-1px); background-position:100% 0; box-shadow:0 26px 54px -20px rgba(123,77,255,1)}
+#load:active{transform:translateY(1px) scale(.995)}
+#load[disabled]{opacity:.45; cursor:default; transform:none}
+
+/* ---------- log ---------- */
+.log{flex:1 1 auto; min-height:96px; display:flex; flex-direction:column; border-radius:18px;
+  border:1px solid var(--border); background:rgba(13,10,22,.82); backdrop-filter:blur(10px); overflow:hidden}
+.log-head{display:flex; align-items:center; gap:8px; padding:11px 18px 0; font-size:9px; letter-spacing:.2em; color:var(--dim)}
+.log-body{flex:1; overflow-y:auto; padding:8px 18px 14px; font-family:"Cascadia Mono",Consolas,monospace; font-size:11.5px;
+  line-height:1.65; color:#B6ABD2; scrollbar-width:thin; scrollbar-color:rgba(169,137,255,.3) transparent}
+.log-body::-webkit-scrollbar{width:8px}
+.log-body::-webkit-scrollbar-thumb{background:rgba(169,137,255,.22); border-radius:99px}
+.log-body div{white-space:pre-wrap; word-break:break-word}
+.log-body div.err{color:var(--err)} .log-body div.ok{color:var(--ok)} .log-body div.acc{color:var(--accent)}
+
+footer{display:flex; justify-content:space-between; font-size:10px; color:var(--dim); letter-spacing:.05em}
+footer a{color:var(--dim); text-decoration:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <svg class="logo" viewBox="0 0 52 52" aria-hidden="true">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#CBA8FF"/><stop offset="1" stop-color="#7B4DFF"/></linearGradient></defs>
+      <path d="M26 1 32 20 51 26 32 32 26 51 20 32 1 26 20 20Z" fill="url(#sg)"/>
+      <path d="M26 16 29 23 36 26 29 29 26 36 23 29 16 26 23 23Z" fill="#0B0914"/>
+    </svg>
+    <div class="brand">
+      <h1>VANTA SKINS</h1>
+      <p>Injector · Python IDLE</p>
+    </div>
+    <div class="badge" id="badge">v1.0</div>
+  </header>
+
+  <section class="status">
+    <div>
+      <div class="st-top">
+        <span class="dot idle" id="dot"></span>
+        <div id="statusName">WAITING</div>
+      </div>
+      <div id="statusHint">Запусти Minecraft и вернись сюда</div>
+    </div>
+    <div class="ring-box">
+      <svg class="ring" viewBox="0 0 76 76">
+        <defs><linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#CBA8FF"/><stop offset="1" stop-color="#6C46F0"/></linearGradient></defs>
+        <circle class="bg" cx="38" cy="38" r="31"/>
+        <circle class="fg" id="ring" cx="38" cy="38" r="31" stroke-dasharray="194.8" stroke-dashoffset="194.8"/>
+      </svg>
+      <div class="ring-pct" id="pct">0%</div>
+      <div class="ring-cap">ГОТОВНОСТЬ</div>
+    </div>
+  </section>
+
+  <section class="metrics">
+    <div class="card"><div class="cap">Процесс</div><div class="val" id="mProcess">не найден</div></div>
+    <div class="card"><div class="cap">PID</div><div class="val" id="mPid">—</div></div>
+    <div class="card"><div class="cap">Java</div><div class="val" id="mJava">—</div></div>
+    <div class="card"><div class="cap">Подписка</div><div class="val" id="mSub">—</div></div>
+  </section>
+
+  <section class="account">
+    <input id="email" type="email" placeholder="почта" autocomplete="username" spellcheck="false">
+    <input id="password" type="password" placeholder="пароль" autocomplete="current-password" class="short">
+    <button class="btn primary" id="btnLogin">ВОЙТИ</button>
+    <button class="btn" id="btnBrowser">БРАУЗЕР</button>
+  </section>
+
+  <button id="load" disabled>LOAD</button>
+
+  <section class="log">
+    <div class="log-head">Л О Г</div>
+    <div class="log-body" id="logBody"></div>
+  </section>
+
+  <footer>
+    <span>vanta-skins.onrender.com</span>
+    <span>Python IDLE · F5</span>
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const RING = 194.8;
+let logsSeen = 0;
+
+async function api(path, body) {
+  const opt = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
+  try { return await (await fetch(path, opt)).json(); } catch (e) { return null; }
+}
+
+function dotClass(status) {
+  if (status === 'ERROR') return 'err';
+  if (status === 'WAITING') return 'idle';
+  if (status === 'FOUND' || status === 'SUCCESS') return 'ok';
+  if (status === 'CHECKING' || status === 'CONNECTING' || status === 'LOADING') return 'work';
+  return 'idle';
+}
+
+function render(s) {
+  if (!s) return;
+  $('statusName').textContent = s.status;
+  $('statusName').style.color = s.status === 'ERROR' ? 'var(--err)'
+    : s.status === 'SUCCESS' ? 'var(--ok)' : 'var(--text)';
+  $('statusHint').textContent = s.hint || '';
+  $('dot').className = 'dot ' + dotClass(s.status);
+
+  const p = Math.max(0, Math.min(1, s.progress || 0));
+  $('ring').style.strokeDashoffset = String(RING * (1 - p));
+  $('pct').textContent = Math.round(p * 100) + '%';
+
+  $('mProcess').textContent = s.process || '—';
+  $('mPid').textContent = s.pid || '—';
+  $('mJava').textContent = s.java || '—';
+  const sub = $('mSub');
+  sub.textContent = s.sub || '—';
+  sub.className = 'val ' + (s.sub_ok ? 'ok' : (s.sub === 'нет' ? 'warn' : ''));
+
+  $('email').value = $('email').value || s.account || '';
+  $('badge').textContent = s.busy ? 'РАБОТАЕТ' : 'v1.0';
+
+  for (const id of ['load', 'btnLogin', 'btnBrowser']) $(id).disabled = !!s.busy;
+
+  const lines = s.logs || [];
+  if (lines.length > logsSeen) {
+    const body = $('logBody');
+    for (let i = logsSeen; i < lines.length; i++) {
+      const row = document.createElement('div');
+      const text = lines[i];
+      if (/ошибк|не удал|ERROR|Attach:/i.test(text)) row.className = 'err';
+      else if (/готово|SUCCESS|выполнен/i.test(text)) row.className = 'ok';
+      row.textContent = text;
+      body.appendChild(row);
+    }
+    logsSeen = lines.length;
+    body.scrollTop = body.scrollHeight;
+  }
+}
+
+async function tick() { render(await api('/state')); }
+
+$('btnLogin').onclick = async () => {
+  await api('/login', {email: $('email').value.trim(), password: $('password').value});
+};
+$('btnBrowser').onclick = () => api('/browser', {});
+$('load').onclick = () => api('/load', {});
+$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnLogin').click(); });
+
+tick();
+setInterval(tick, 600);
+</script>
+</body>
+</html>

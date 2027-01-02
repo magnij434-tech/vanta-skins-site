@@ -653,6 +653,593 @@ def inject(site, token, log=print):
 
 
 # --------------------------------------------------------------------------
+# Web UI: HTML/CSS в окне Edge (–app), локальный сервер для моста с Python
+# --------------------------------------------------------------------------
+
+UI_HTML = r"""<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Vanta Skins Loader</title>
+<style>
+@font-face{font-family:Manrope;font-weight:500;font-display:swap;src:url(https://vanta-skins.onrender.com/loader/fonts/Manrope-500.ttf) format("truetype")}
+@font-face{font-family:Manrope;font-weight:700;font-display:swap;src:url(https://vanta-skins.onrender.com/loader/fonts/Manrope-700.ttf) format("truetype")}
+@font-face{font-family:Unbounded;font-weight:600;font-display:swap;src:url(https://vanta-skins.onrender.com/loader/fonts/Unbounded-600.ttf) format("truetype")}
+
+:root{
+  --bg:#0A0812; --panel:rgba(21,17,33,.72); --panel2:rgba(30,24,49,.6);
+  --border:rgba(169,137,255,.13); --border2:rgba(169,137,255,.26);
+  --text:#EFEAFB; --muted:#9A93B5; --dim:#665E82;
+  --accent:#A989FF; --accent2:#5A31D6; --accent3:#7B4DFF;
+  --ok:#63E6A0; --warn:#FFB454; --err:#FF6B7A;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; color:var(--text); overflow:hidden; user-select:none;
+  font-family:Manrope,"Segoe UI",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+  background:
+    radial-gradient(900px 520px at 82% -14%, rgba(123,77,255,.38), transparent 62%),
+    radial-gradient(760px 460px at 6% 108%, rgba(90,49,214,.28), transparent 64%),
+    linear-gradient(180deg,#0B0914 0%,#0E0A1C 55%,#09070F 100%);
+  background-attachment:fixed;
+}
+body::after{
+  content:""; position:fixed; inset:0; pointer-events:none; opacity:.35;
+  background-image:linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+                   linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+  background-size:64px 64px;
+  mask-image:radial-gradient(900px 500px at 50% 0%, #000 22%, transparent 78%);
+}
+.wrap{position:relative; z-index:1; height:100%; display:flex; flex-direction:column; gap:14px; padding:20px 24px 16px}
+
+/* ---------- header ---------- */
+header{display:flex; align-items:center; gap:14px; padding-bottom:2px}
+.logo{width:42px; height:42px; flex:none; filter:drop-shadow(0 0 18px rgba(169,137,255,.55))}
+.brand h1{margin:0; font-family:Unbounded,sans-serif; font-weight:600; font-size:21px; letter-spacing:.01em}
+.brand p{margin:3px 0 0; font-size:10px; letter-spacing:.22em; color:var(--dim); text-transform:uppercase}
+.badge{margin-left:auto; padding:7px 13px; border-radius:999px; font-size:10px; letter-spacing:.12em;
+  color:var(--muted); background:var(--panel); border:1px solid var(--border)}
+
+/* ---------- status ---------- */
+.status{
+  display:grid; grid-template-columns:1fr auto; gap:18px; align-items:center;
+  padding:20px 22px; border-radius:22px; border:1px solid var(--border);
+  background:linear-gradient(160deg, rgba(30,23,52,.86), rgba(16,12,27,.8));
+  box-shadow:0 24px 60px -30px rgba(90,49,214,.75), inset 0 1px 0 rgba(255,255,255,.04);
+  backdrop-filter:blur(14px);
+}
+.st-top{display:flex; align-items:center; gap:14px}
+.dot{position:relative; width:16px; height:16px; border-radius:50%; flex:none; background:var(--dim); transition:background .3s}
+.dot::after{content:""; position:absolute; inset:-8px; border-radius:50%; border:1px solid currentColor; opacity:.35; animation:pulse 1.9s ease-out infinite}
+.dot.ok{background:var(--ok); color:var(--ok)} .dot.warn{background:var(--warn); color:var(--warn)}
+.dot.err{background:var(--err); color:var(--err)} .dot.work{background:var(--accent); color:var(--accent)}
+.dot.idle{color:rgba(140,132,170,.6)}
+@keyframes pulse{0%{transform:scale(.7); opacity:.55} 70%{transform:scale(1.5); opacity:0} 100%{opacity:0}}
+#statusName{font-family:Unbounded,sans-serif; font-weight:600; font-size:26px; letter-spacing:.02em; line-height:1}
+#statusHint{margin-top:9px; font-size:13px; color:var(--muted)}
+.ring-box{display:flex; flex-direction:column; align-items:center; gap:6px; padding-right:4px}
+.ring{width:74px; height:74px; transform:rotate(-90deg)}
+.ring circle{fill:none; stroke-width:6; stroke-linecap:round}
+.ring .bg{stroke:rgba(255,255,255,.08)}
+.ring .fg{stroke:url(#grad); transition:stroke-dashoffset .5s cubic-bezier(.4,0,.2,1)}
+.ring-pct{position:relative; margin-top:-52px; font-family:Unbounded,sans-serif; font-size:15px}
+.ring-cap{font-size:9px; letter-spacing:.2em; color:var(--dim); margin-top:26px}
+
+/* ---------- metrics ---------- */
+.metrics{display:grid; grid-template-columns:repeat(4,1fr); gap:12px}
+.card{padding:14px 16px; border-radius:16px; border:1px solid var(--border); background:var(--panel);
+  backdrop-filter:blur(10px); min-width:0}
+.card .cap{font-size:9px; letter-spacing:.2em; color:var(--dim); text-transform:uppercase}
+.card .val{margin-top:8px; font-size:15px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.card .val.ok{color:var(--ok)} .card .val.warn{color:var(--warn)} .card .val.err{color:var(--err)}
+
+/* ---------- account ---------- */
+.account{display:flex; gap:10px; align-items:center}
+input{
+  flex:1 1 0; min-width:0; height:42px; padding:0 14px; border-radius:13px; color:var(--text);
+  background:rgba(16,12,26,.85); border:1px solid var(--border); font-family:inherit; font-size:13px;
+  outline:none; transition:border-color .18s, box-shadow .18s;
+}
+input::placeholder{color:var(--dim)}
+input:focus{border-color:var(--border2); box-shadow:0 0 0 4px rgba(169,137,255,.12)}
+input.short{flex:0 0 170px}
+.btn{
+  height:42px; padding:0 18px; border-radius:13px; border:1px solid var(--border); cursor:pointer;
+  background:var(--panel); color:var(--muted); font-family:inherit; font-weight:700; font-size:12px;
+  letter-spacing:.1em; transition:transform .15s, background .15s, color .15s, border-color .15s;
+}
+.btn:hover{color:#fff; border-color:var(--border2); background:rgba(35,26,58,.9)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:linear-gradient(135deg,#6D45F5,#5A31D6); color:#F4EFFF; border-color:transparent;
+  box-shadow:0 10px 28px -12px rgba(123,77,255,.9)}
+.btn.primary:hover{background:linear-gradient(135deg,#7C56FF,#6839EC)}
+.btn[disabled]{opacity:.5; cursor:default; transform:none}
+
+/* ---------- load ---------- */
+#load{
+  position:relative; height:60px; border-radius:18px; border:1px solid rgba(169,137,255,.35); cursor:pointer;
+  background:linear-gradient(120deg,#5E36DE 0%,#7B4DFF 50%,#5E36DE 100%); background-size:200% 100%;
+  color:#F7F3FF; font-family:Unbounded,sans-serif; font-weight:600; font-size:16px; letter-spacing:.26em;
+  box-shadow:0 22px 48px -22px rgba(123,77,255,.95), inset 0 1px 0 rgba(255,255,255,.22);
+  transition:transform .16s, box-shadow .2s, background-position .6s, opacity .2s;
+}
+#load:hover{transform:translateY(-1px); background-position:100% 0; box-shadow:0 26px 54px -20px rgba(123,77,255,1)}
+#load:active{transform:translateY(1px) scale(.995)}
+#load[disabled]{opacity:.45; cursor:default; transform:none}
+
+/* ---------- log ---------- */
+.log{flex:1 1 auto; min-height:96px; display:flex; flex-direction:column; border-radius:18px;
+  border:1px solid var(--border); background:rgba(13,10,22,.82); backdrop-filter:blur(10px); overflow:hidden}
+.log-head{display:flex; align-items:center; gap:8px; padding:11px 18px 0; font-size:9px; letter-spacing:.2em; color:var(--dim)}
+.log-body{flex:1; overflow-y:auto; padding:8px 18px 14px; font-family:"Cascadia Mono",Consolas,monospace; font-size:11.5px;
+  line-height:1.65; color:#B6ABD2; scrollbar-width:thin; scrollbar-color:rgba(169,137,255,.3) transparent}
+.log-body::-webkit-scrollbar{width:8px}
+.log-body::-webkit-scrollbar-thumb{background:rgba(169,137,255,.22); border-radius:99px}
+.log-body div{white-space:pre-wrap; word-break:break-word}
+.log-body div.err{color:var(--err)} .log-body div.ok{color:var(--ok)} .log-body div.acc{color:var(--accent)}
+
+footer{display:flex; justify-content:space-between; font-size:10px; color:var(--dim); letter-spacing:.05em}
+footer a{color:var(--dim); text-decoration:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <svg class="logo" viewBox="0 0 52 52" aria-hidden="true">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#CBA8FF"/><stop offset="1" stop-color="#7B4DFF"/></linearGradient></defs>
+      <path d="M26 1 32 20 51 26 32 32 26 51 20 32 1 26 20 20Z" fill="url(#sg)"/>
+      <path d="M26 16 29 23 36 26 29 29 26 36 23 29 16 26 23 23Z" fill="#0B0914"/>
+    </svg>
+    <div class="brand">
+      <h1>VANTA SKINS</h1>
+      <p>Injector · Python IDLE</p>
+    </div>
+    <div class="badge" id="badge">v1.0</div>
+  </header>
+
+  <section class="status">
+    <div>
+      <div class="st-top">
+        <span class="dot idle" id="dot"></span>
+        <div id="statusName">WAITING</div>
+      </div>
+      <div id="statusHint">Запусти Minecraft и вернись сюда</div>
+    </div>
+    <div class="ring-box">
+      <svg class="ring" viewBox="0 0 76 76">
+        <defs><linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#CBA8FF"/><stop offset="1" stop-color="#6C46F0"/></linearGradient></defs>
+        <circle class="bg" cx="38" cy="38" r="31"/>
+        <circle class="fg" id="ring" cx="38" cy="38" r="31" stroke-dasharray="194.8" stroke-dashoffset="194.8"/>
+      </svg>
+      <div class="ring-pct" id="pct">0%</div>
+      <div class="ring-cap">ГОТОВНОСТЬ</div>
+    </div>
+  </section>
+
+  <section class="metrics">
+    <div class="card"><div class="cap">Процесс</div><div class="val" id="mProcess">не найден</div></div>
+    <div class="card"><div class="cap">PID</div><div class="val" id="mPid">—</div></div>
+    <div class="card"><div class="cap">Java</div><div class="val" id="mJava">—</div></div>
+    <div class="card"><div class="cap">Подписка</div><div class="val" id="mSub">—</div></div>
+  </section>
+
+  <section class="account">
+    <input id="email" type="email" placeholder="почта" autocomplete="username" spellcheck="false">
+    <input id="password" type="password" placeholder="пароль" autocomplete="current-password" class="short">
+    <button class="btn primary" id="btnLogin">ВОЙТИ</button>
+    <button class="btn" id="btnBrowser">БРАУЗЕР</button>
+  </section>
+
+  <button id="load" disabled>LOAD</button>
+
+  <section class="log">
+    <div class="log-head">Л О Г</div>
+    <div class="log-body" id="logBody"></div>
+  </section>
+
+  <footer>
+    <span>vanta-skins.onrender.com</span>
+    <span>Python IDLE · F5</span>
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const RING = 194.8;
+let logsSeen = 0;
+
+async function api(path, body) {
+  const opt = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
+  try { return await (await fetch(path, opt)).json(); } catch (e) { return null; }
+}
+
+function dotClass(status) {
+  if (status === 'ERROR') return 'err';
+  if (status === 'WAITING') return 'idle';
+  if (status === 'FOUND' || status === 'SUCCESS') return 'ok';
+  if (status === 'CHECKING' || status === 'CONNECTING' || status === 'LOADING') return 'work';
+  return 'idle';
+}
+
+function render(s) {
+  if (!s) return;
+  $('statusName').textContent = s.status;
+  $('statusName').style.color = s.status === 'ERROR' ? 'var(--err)'
+    : s.status === 'SUCCESS' ? 'var(--ok)' : 'var(--text)';
+  $('statusHint').textContent = s.hint || '';
+  $('dot').className = 'dot ' + dotClass(s.status);
+
+  const p = Math.max(0, Math.min(1, s.progress || 0));
+  $('ring').style.strokeDashoffset = String(RING * (1 - p));
+  $('pct').textContent = Math.round(p * 100) + '%';
+
+  $('mProcess').textContent = s.process || '—';
+  $('mPid').textContent = s.pid || '—';
+  $('mJava').textContent = s.java || '—';
+  const sub = $('mSub');
+  sub.textContent = s.sub || '—';
+  sub.className = 'val ' + (s.sub_ok ? 'ok' : (s.sub === 'нет' ? 'warn' : ''));
+
+  $('email').value = $('email').value || s.account || '';
+  $('badge').textContent = s.busy ? 'РАБОТАЕТ' : 'v1.0';
+
+  for (const id of ['load', 'btnLogin', 'btnBrowser']) $(id).disabled = !!s.busy;
+
+  const lines = s.logs || [];
+  if (lines.length > logsSeen) {
+    const body = $('logBody');
+    for (let i = logsSeen; i < lines.length; i++) {
+      const row = document.createElement('div');
+      const text = lines[i];
+      if (/ошибк|не удал|ERROR|Attach:/i.test(text)) row.className = 'err';
+      else if (/готово|SUCCESS|выполнен/i.test(text)) row.className = 'ok';
+      row.textContent = text;
+      body.appendChild(row);
+    }
+    logsSeen = lines.length;
+    body.scrollTop = body.scrollHeight;
+  }
+}
+
+async function tick() { render(await api('/state')); }
+
+$('btnLogin').onclick = async () => {
+  await api('/login', {email: $('email').value.trim(), password: $('password').value});
+};
+$('btnBrowser').onclick = () => api('/browser', {});
+$('load').onclick = () => api('/load', {});
+$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnLogin').click(); });
+
+tick();
+setInterval(tick, 600);
+</script>
+</body>
+</html>
+"""
+#
+
+
+def _find_edge():
+    cands = [
+        os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
+        os.path.join(os.environ.get("ProgramFiles", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
+    ]
+    for p in cands:
+        if p and os.path.isfile(p):
+            return p
+    try:
+        found = shutil.which("msedge")
+    except Exception:
+        found = ""
+    return found or ""
+
+
+def run_web_ui():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    site = DEFAULT_SITE
+    lock = threading.Lock()
+    quit_flag = {"on": False}
+
+    st = {
+        "status": "WAITING",
+        "hint": "Запусти Minecraft и вернись сюда",
+        "progress": 0.0,
+        "busy": False,
+        "process": "не найден",
+        "pid": "—",
+        "java": "—",
+        "sub": "—",
+        "sub_ok": False,
+        "account": "",
+        "logs": [],
+    }
+    inner = {"token": None, "user": None, "pid": None}
+
+    def log(text):
+        with lock:
+            st["logs"].append(str(text))
+            if len(st["logs"]) > 400:
+                del st["logs"][:-400]
+
+    def set_status(name, hint=None):
+        with lock:
+            st["status"] = name
+            if hint is not None:
+                st["hint"] = hint
+
+    def set_progress(value):
+        with lock:
+            st["progress"] = max(0.0, min(1.0, float(value)))
+
+    def set_sub(user):
+        ok = is_subscribed(user or {})
+        with lock:
+            st["sub"] = "активна" if ok else "нет"
+            st["sub_ok"] = ok
+        return ok
+
+    def apply_login(payload, email):
+        inner["token"] = payload.get("token")
+        inner["user"] = payload.get("user") or {}
+        try:
+            save_saved_token(inner["token"], email)
+        except Exception:
+            pass
+        if email:
+            with lock:
+                st["account"] = email
+        return set_sub(inner["user"])
+
+    def start(name, fn, *args):
+        if st["busy"]:
+            log("Уже выполняется — подожди.")
+            return
+        with lock:
+            st["busy"] = True
+            st["progress"] = 0.03
+
+        def wrap():
+            try:
+                fn(*args)
+            except Exception as err:
+                log("Ошибка: %s" % err)
+                set_status("ERROR", str(err)[:140])
+                set_progress(0.0)
+            finally:
+                with lock:
+                    st["busy"] = False
+        threading.Thread(target=wrap, daemon=True).start()
+
+    # ---------- задачи ----------
+    def login_task(email, password):
+        use_email = (email or st.get("account") or "").strip()
+        code, payload = login(site, use_email, password or "")
+        if code == 200 and (payload or {}).get("token"):
+            ok = apply_login(payload, use_email)
+            log("Вход выполнен: %s" % use_email)
+            set_status("FOUND" if ok else "WAITING",
+                       "Подписка активна" if ok else "Нет активной подписки")
+            if ok:
+                set_progress(1.0)
+        elif (payload or {}).get("code") == "EMAIL_NOT_VERIFIED":
+            log("Почта не подтверждена — подтверди её на сайте.")
+            set_status("ERROR", "Подтверди почту на сайте")
+        else:
+            msg = (payload or {}).get("error") or ("код %s" % code)
+            log("Вход не удался: %s" % msg)
+            set_status("ERROR", "Вход не удался")
+            set_progress(0.0)
+
+    def browser_task():
+        log("Открыл браузер — выбери Google / GitHub / почту.")
+        set_status("CHECKING", "Жду вход в браузере")
+        code, payload = wait_browser_login(site, log)
+        if code == 200 and (payload or {}).get("token"):
+            user = (payload or {}).get("user") or {}
+            ok = apply_login(payload, user.get("email") or "")
+            log("Вход выполнен.")
+            set_status("FOUND" if ok else "WAITING",
+                       "Подписка активна" if ok else "Нет активной подписки")
+        else:
+            log((payload or {}).get("error") or "Вход через браузер не удался.")
+            set_status("ERROR", "Вход через браузер не удался")
+            set_progress(0.0)
+
+    def load_task(pid):
+        token = inner["token"]
+        set_status("CHECKING", "Проверка подписки")
+        code, payload = me(site, token)
+        user = (payload or {}).get("user") or payload or {}
+        if code != 200 or not set_sub(user):
+            raise RuntimeError("Подписка Vanta Skins не активна")
+
+        set_status("CONNECTING", "Загружаю мод и агент")
+        mod_jar = download_mod(site, token, log)
+        agent_jar = ensure_attach_jar(site, log)
+        java_exe = find_java() or "java"
+        set_progress(0.5)
+
+        set_status("LOADING", "Подключаюсь к процессу %s" % pid)
+        try:
+            result = attach_to(pid, agent_jar, mod_jar, java_exe, log)
+        except Exception as err:
+            result = {"ok": "false", "error": str(err)}
+
+        if str(result.get("ok", "")).lower() == "true":
+            log("Java Agent: " + str(result.get("message") or "готово"))
+            set_status("SUCCESS", "Vanta Skins активен в игре")
+            set_progress(1.0)
+            return
+
+        err_text = str(result.get("error") or "агент вернул ошибку")
+        log("Attach: " + err_text)
+        if "без Fabric" in err_text:
+            log("Vanilla не принимает мод на ходу — перезапускаю игру через Fabric...")
+            inject(site, token, log)
+            set_status("SUCCESS", "Minecraft перезапущен с Vanta Skins")
+            set_progress(1.0)
+            return
+        raise RuntimeError(err_text)
+
+    # ---------- фоновые наблюдатели ----------
+    def poll_process():
+        while not quit_flag["on"]:
+            try:
+                if not st["busy"]:
+                    wins = _window_processes()
+                    if wins:
+                        pid, _title = wins[0]
+                        exe = _process_exe(pid)
+                        inner["pid"] = pid
+                        with lock:
+                            st["process"] = "Minecraft"
+                            st["pid"] = str(pid)
+                            st["java"] = _java_version_of(exe) or "—"
+                            if st["status"] in ("WAITING", "FOUND"):
+                                st["status"] = "FOUND"
+                                st["hint"] = "Minecraft найден — нажми LOAD"
+                    else:
+                        inner["pid"] = None
+                        with lock:
+                            st["process"] = "не найден"
+                            st["pid"] = "—"
+                            st["java"] = "—"
+                            if st["status"] in ("WAITING", "FOUND"):
+                                st["status"] = "WAITING"
+                                st["hint"] = "Запусти Minecraft и вернись сюда"
+            except Exception:
+                pass
+            time.sleep(1.2)
+
+    threading.Thread(target=poll_process, daemon=True).start()
+
+    # ---------- HTTP ----------
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def _send(self, code, body, ctype):
+            data = body if isinstance(body, bytes) else body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except Exception:
+                pass
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path == "/" or path == "/index.html":
+                self._send(200, UI_HTML, "text/html; charset=utf-8")
+            elif path == "/state":
+                with lock:
+                    snapshot = json.loads(json.dumps(st))
+                self._send(200, json.dumps(snapshot, ensure_ascii=False), "application/json; charset=utf-8")
+            else:
+                self._send(404, "{}", "application/json; charset=utf-8")
+
+        def do_POST(self):
+            path = self.path.split("?")[0]
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b"{}"
+            try:
+                data = json.loads(raw or b"{}")
+            except Exception:
+                data = {}
+            if path == "/login":
+                start("login", login_task, data.get("email", ""), data.get("password", ""))
+            elif path == "/browser":
+                start("browser", browser_task)
+            elif path == "/load":
+                if not inner["token"]:
+                    log("Сначала войди в аккаунт Vanta Skins.")
+                    set_status("ERROR", "Нужен вход в аккаунт")
+                elif not inner["pid"]:
+                    set_status("WAITING", "Minecraft не найден — запусти игру")
+                else:
+                    start("load", load_task, inner["pid"])
+            elif path == "/quit":
+                quit_flag["on"] = True
+            else:
+                self._send(404, "{}", "application/json; charset=utf-8")
+                return
+            self._send(200, '{"ok":true}', "application/json; charset=utf-8")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d/" % port
+
+    log("Vanta Skins Loader")
+    log("Сайт: %s" % site)
+
+    token, saved_email = saved_launcher_token()
+    if token:
+        inner["token"] = token
+        if saved_email:
+            with lock:
+                st["account"] = saved_email
+        log("Вход из лаунчера" + (": " + saved_email if saved_email else ""))
+
+        def check_saved():
+            code, payload = me(site, token)
+            if code == 200:
+                user = (payload or {}).get("user") or {}
+                inner["user"] = user
+                set_sub(user)
+            else:
+                inner["token"] = None
+                log("Сохранённый вход не подошёл — войди заново.")
+        threading.Thread(target=check_saved, daemon=True).start()
+
+    edge = _find_edge()
+    browser = None
+    if edge:
+        browser = subprocess.Popen(
+            [edge, "--app=" + url, "--window-size=1000,800", "--window-position=140,70",
+             "--no-first-run", "--disable-features=Translate,msEdgeSidebar"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        try:
+            import webbrowser
+            webbrowser.open(url)
+        except Exception:
+            log("Браузер не найден — открой %s вручную." % url)
+
+    try:
+        while not quit_flag["on"]:
+            if browser is not None and browser.poll() is not None:
+                break
+            time.sleep(0.4)
+    except KeyboardInterrupt:
+        pass
+    try:
+        srv.shutdown()
+    except Exception:
+        pass
+
+
+def run_gui():
+    try:
+        run_web_ui()
+    except Exception as err:
+        print("Web UI недоступен (%s) — запускаю tkinter-версию." % err)
+        run_tk_gui()
+
+# --------------------------------------------------------------------------
 # GUI (tkinter) — Vanta Loader
 # --------------------------------------------------------------------------
 
@@ -850,7 +1437,7 @@ def attach_to(pid, agent_jar, mod_jar, java_exe, log=print):
         return json.load(fh)
 
 
-def run_gui():
+def run_tk_gui():
     import tkinter as tk
     import threading
 
