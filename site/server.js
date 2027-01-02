@@ -460,194 +460,6 @@ function applySubscription(user, opts) {
   user.plan = 'skins';
 }
 
-// ---------- телеграм-бот: привязка аккаунта и отправка кодов в чат ----------
-const TG_TOKEN = (process.env.VANTA_TG_TOKEN || '').trim();
-const TG_API = (process.env.VANTA_TG_API || 'https://api.telegram.org').trim().replace(/\/+$/, '');
-const TG_LINKS_FILE = path.join(DATA_DIR, 'tg-links.json');
-const TG_LINK_TTL_MS = 15 * 60 * 1000;
-let tgBot = null;
-let tgBotUsername = null;
-
-function readTgLinks() {
-  try { const v = JSON.parse(fs.readFileSync(TG_LINKS_FILE, 'utf8')); return Array.isArray(v) ? v : []; } catch (err) { return []; }
-}
-function writeTgLinks(list) { writeJsonAtomic(TG_LINKS_FILE, list); }
-function tgDeepLink(token) {
-  return tgBotUsername ? 'https://t.me/' + tgBotUsername + '?start=' + encodeURIComponent(token) : null;
-}
-function publicTelegram(u) {
-  if (!u || !u.telegram || !u.telegram.chatId) return { linked: false, botUsername: tgBotUsername, botEnabled: !!tgBot };
-  return {
-    linked: true,
-    username: u.telegram.username || null,
-    linkedAt: u.telegram.linkedAt || null,
-    botUsername: tgBotUsername,
-    botEnabled: !!tgBot,
-  };
-}
-
-async function linkTelegramChat(token, msg) {
-  const clean = String(token || '').trim().slice(0, 64);
-  const links = readTgLinks();
-  const row = links.find((l) => l && l.token === clean && Number(l.expiresAt) > Date.now());
-  if (!row) {
-    await tgBot.sendChat(msg.chatId, 'Код не найден или истёк. Открой профиль на сайте → «Привязать Telegram» — и получи новый код.');
-    return;
-  }
-  const accounts = readAccounts();
-  const user = accounts.find((u) => u.id === row.userId);
-  if (!user) {
-    await tgBot.sendChat(msg.chatId, 'Аккаунт не найден. Запроси новый код в профиле на сайте.');
-    return;
-  }
-  user.telegram = { chatId: String(msg.chatId), username: msg.username || null, linkedAt: nowIso() };
-  writeAccounts(accounts);
-  writeTgLinks(links.filter((l) => l !== row));
-  const hi = maskEmail(user.email);
-  console.log('[vanta-site] Telegram linked: ' + hi + ' chat ' + String(msg.chatId).slice(0, 6) + '…');
-  audit(null, 'telegram-linked', { email: hi, chat: String(msg.chatId).slice(0, 6) + '…' });
-  await tgBot.sendChat(msg.chatId, 'Готово! Аккаунт ' + user.email.replace(/^(.{2}).*(@.*)$/, '$1***$2') + ' привязан к этому чату.\nТеперь коды подтверждения и смена почты приходят сюда.');
-}
-
-async function onTelegramMessage(msg) {
-  if (!tgBot) return;
-  const parts = String(msg.text || '').split(/\s+/);
-  const command = (parts[0] || '').toLowerCase().replace(/@[\w_]+$/, '');
-  const arg = parts.slice(1).join(' ').trim();
-  if (command === '/start' && arg) return void linkTelegramChat(arg, msg);
-  if (command === '/link') {
-    if (!arg) return void await tgBot.sendChat(msg.chatId, 'Формат: /link КОД — код из профиля на сайте («Привязать Telegram»).');
-    return void linkTelegramChat(arg, msg);
-  }
-  if (command === '/start') {
-    return void await tgBot.sendChat(msg.chatId, 'Привет! Это бот Vanta Skins.\nЧтобы привязать аккаунт: открой на сайте профиль → «Привязать Telegram» → нажми кнопку-ссылку. Или отправь сюда: /link КОД');
-  }
-  if (command === '/status') {
-    const user = readAccounts().find((u) => u.telegram && u.telegram.chatId === String(msg.chatId));
-    if (!user) return void await tgBot.sendChat(msg.chatId, 'Этот чат не привязан к аккаунту. Напиши /start.');
-    return void await tgBot.sendChat(msg.chatId, 'Чат привязан к аккаунту ' + maskEmail(user.email) + (user.telegram.linkedAt ? '\nС ' + user.telegram.linkedAt : ''));
-  }
-  if (command === '/unlink') {
-    const accounts = readAccounts();
-    const user = accounts.find((u) => u.telegram && u.telegram.chatId === String(msg.chatId));
-    if (!user) return void await tgBot.sendChat(msg.chatId, 'Этот чат не привязан.');
-    user.telegram = null;
-    writeAccounts(accounts);
-    audit(null, 'telegram-unlinked', { email: maskEmail(user.email) });
-    return void await tgBot.sendChat(msg.chatId, 'Чат отвязан от аккаунта. Коды снова будут приходить на почту.');
-  }
-  if (command === '/logs' || command === '/users' || command === '/stats' || command === '/help') {
-    return void await handleTelegramAdminCommand(command, arg, msg);
-  }
-  await tgBot.sendChat(msg.chatId, 'Не понял команду. Доступно: /start, /link КОД, /status, /unlink, /help');
-}
-
-// Админ-команды бота: чат должен быть привязан к аккаунту из admins.json.
-async function handleTelegramAdminCommand(command, arg, msg) {
-  if (command === '/help') {
-    return tgBot.sendChat(msg.chatId, [
-      'Команды бота Vanta Skins:',
-      '/start — как привязать аккаунт',
-      '/link КОД — привязать этот чат к аккаунту',
-      '/status — какой аккаунт привязан',
-      '/unlink — отвязать чат',
-      '',
-      'Для администратора (чат привязан к админ-аккаунту):',
-      '/logs [N] — последние N событий журнала (по умолчанию 20)',
-      '/users — сводка по аккаунтам и подпискам',
-    ].join('\n'));
-  }
-  const accounts = readAccounts();
-  const user = accounts.find((u) => u.telegram && u.telegram.chatId === String(msg.chatId));
-  if (!user || !isAdminAccount(user)) {
-    return tgBot.sendChat(msg.chatId, 'Команда только для администратора. Привяжи чат к админ-аккаунту через профиль на сайте.');
-  }
-  if (command === '/users' || command === '/stats') {
-    const now = Date.now();
-    const active = accounts.filter((u) => entitlementOf(u).active).length;
-    const verified = accounts.filter((u) => u.emailVerified).length;
-    const fresh = accounts.filter((u) => Date.parse(u.createdAt || 0) > now - 24 * 3600 * 1000).length;
-    return tgBot.sendChat(msg.chatId, [
-      'Аккаунты Vanta Skins',
-      'всего: ' + accounts.length,
-      'с подтверждённой почтой: ' + verified,
-      'с активной подпиской: ' + active,
-      'новых за 24 ч: ' + fresh,
-      'ключей: ' + readKeys().length,
-      'скриптов выдано: ' + (Array.isArray(readScripts()) ? readScripts().length : 0),
-    ].join('\n'));
-  }
-  const limit = Math.max(1, Math.min(40, Number(arg) || 20));
-  const rows = readAudit(limit);
-  const text = rows.map(formatAuditRow).join('\n');
-  return tgBot.sendChat(msg.chatId, 'Журнал событий (последние ' + rows.length + '):\n' + (text || 'пока пусто'));
-}
-
-function formatAuditRow(r) {
-  const t = new Date(r.t);
-  const time = isNaN(t.getTime())
-    ? String(r.t || '')
-    : String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
-  const parts = [time, String(r.ev || '?')];
-  if (r.email) parts.push(String(r.email));
-  if (r.ip && r.ip !== '-') parts.push(String(r.ip).slice(0, 40));
-  for (const key of ['client', 'known', 'kind', 'variant', 'which', 'note']) {
-    if (r[key] !== undefined && r[key] !== null && r[key] !== '') parts.push(key + '=' + String(r[key]).slice(0, 40));
-  }
-  return parts.join(' ');
-}
-
-function startTelegramBot() {
-  if (!TG_TOKEN) return null;
-  const { makeBot } = require('./telegram-bot');
-  tgBot = makeBot({
-    token: TG_TOKEN,
-    apiBase: TG_API,
-    dataDir: DATA_DIR,
-    onMessage: onTelegramMessage,
-    log: (text) => console.log('[vanta-tg] ' + text),
-  });
-  tgBot.getMe().then((me) => {
-    tgBotUsername = (me && me.username) || null;
-    console.log('[vanta-site] telegram bot ready: @' + (tgBotUsername || '?'));
-  }).catch((err) => console.log('[vanta-tg] getMe error: ' + err.message));
-  tgBot.start();
-  return tgBot;
-}
-
-async function handleTelegramLink(req, res) {
-  const accounts = readAccounts();
-  const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
-  if (!tgBot) return sendJson(res, 400, { ok: false, code: 'TG_NOT_CONFIGURED', error: 'Телеграм-бот не настроен на сервере: нужен VANTA_TG_TOKEN.' });
-  const token = crypto.randomBytes(9).toString('hex');
-  const links = readTgLinks().filter((l) => l && Number(l.expiresAt) > Date.now());
-  links.push({ token, userId: user.id, createdAt: nowIso(), expiresAt: Date.now() + TG_LINK_TTL_MS });
-  writeTgLinks(links);
-  audit(req, 'telegram-link-requested', { email: maskEmail(user.email) });
-  sendJson(res, 200, {
-    ok: true,
-    token,
-    code: token,
-    botUsername: tgBotUsername,
-    url: tgDeepLink(token),
-    expiresInMinutes: Math.round(TG_LINK_TTL_MS / 60000),
-    instruction: tgBotUsername
-      ? 'Открой бота @' + tgBotUsername + ' по ссылке ниже и нажми «Start», либо отправь боту: /link ' + token
-      : 'Отправь боту сообщение: /link ' + token,
-  });
-}
-
-async function handleTelegramUnlink(req, res) {
-  const accounts = readAccounts();
-  const user = verifyToken(bearer(req), accounts);
-  if (!user) return sendJson(res, 401, { ok: false, error: 'Сессия истекла — войди снова.' });
-  user.telegram = null;
-  writeAccounts(accounts);
-  audit(req, 'telegram-unlinked', { email: maskEmail(user.email) });
-  sendJson(res, 200, { ok: true, user: publicUser(user) });
-}
-
 function publicUser(u) {
   const ent = entitlementOf(u);
   return {
@@ -666,7 +478,6 @@ function publicUser(u) {
     isAdmin: isAdminAccount(u),
     bannedAt: (u.banned && u.banned.at) || null,
     banReason: (u.banned && u.banned.reason) || null,
-    telegram: publicTelegram(u),
     lastLoginIp: u.lastLoginIp || null,
     loginCount: Number(u.loginCount) || 0,
     logins: (Array.isArray(u.logins) ? u.logins : []).slice(0, 6).map((l) => ({
@@ -782,7 +593,6 @@ async function sendCode(req, user, code) {
   try {
     return await sendVerificationEmail({
       to: user.email, code, publicUrl: publicUrlOf(req), dataDir: DATA_DIR,
-      telegramChat: user.telegram && user.telegram.chatId ? user.telegram.chatId : undefined,
     });
   } catch (err) {
     console.error('[vanta-site] mail error:', err.message);
@@ -797,11 +607,7 @@ function verificationPayload(user, code, mail, extra) {
   const message = devMode
     ? 'Почта не настроена (локальный режим). Код подтверждения: ' + code
     : delivered
-      ? (via.telegram && !via.email
-        ? 'Код подтверждения отправлен в Telegram.'
-        : via.telegram && via.email
-          ? 'Код подтверждения отправлен на ' + user.email + ' и в Telegram.'
-          : 'Код подтверждения отправлен на ' + user.email + '.')
+      ? 'Код подтверждения отправлен на ' + user.email + '.'
       : 'Аккаунт создан, но письмо не отправилось: ' + deliveryError;
   return Object.assign({
     ok: true,
@@ -1307,11 +1113,11 @@ function otherAccountWithEmail(accounts, email, exceptId) {
   return accounts.find((u) => u.email === email && u.id !== exceptId) || null;
 }
 
-async function sendChangeEmail(req, to, code, currentEmail, telegramChat) {
+async function sendChangeEmail(req, to, code, currentEmail) {
   try {
     return await sendVerificationEmail({
       to, code, publicUrl: publicUrlOf(req), dataDir: DATA_DIR,
-      purpose: 'change-email', currentEmail, telegramChat,
+      purpose: 'change-email', currentEmail,
     });
   } catch (err) {
     console.error('[vanta-site] mail error:', err.message);
@@ -1358,7 +1164,7 @@ async function handleChangeEmail(req, res) {
   };
   writeAccounts(accounts);
 
-  const mail = await sendChangeEmail(req, newEmail, code, user.email, user.telegram && user.telegram.chatId ? user.telegram.chatId : undefined);
+  const mail = await sendChangeEmail(req, newEmail, code, user.email);
   console.log('[vanta-site] email change requested:', maskEmail(user.email), '->', maskEmail(newEmail));
   audit(req, 'email-change-request', { email: maskEmail(user.email), to: maskEmail(newEmail) });
   const devMode = !!mail.devMode;
@@ -2322,7 +2128,7 @@ const GUARD = {
 const GUARD_AUTH_PATHS = [
   '/api/login', '/api/register', '/api/verify-email', '/api/resend-code',
   '/api/auth/', '/api/admin/login', '/api/account/password', '/api/admin/password',
-  '/api/redeem', '/api/telegram/link', '/api/download/',
+  '/api/redeem', '/api/download/',
 ];
 const GUARD_FREE_PATHS = ['/api/health'];
 
@@ -2450,8 +2256,7 @@ const server = http.createServer(async (req, res) => {
           ok: true,
           googleClientId: (process.env.VANTA_GOOGLE_CLIENT_ID || '').trim(),
           githubEnabled: !!(ghClientId() && ghClientSecret()),
-          telegramEnabled: !!tgBot,
-        });
+                });
       }
       if (pathname === '/api/auth/google' && method === 'POST') return await handleGoogleAuth(req, res);
       if (pathname === '/api/auth/github/start' && method === 'GET') return handleGitHubStart(req, res);
@@ -2465,8 +2270,6 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/account/confirm-email' && method === 'POST') return await handleConfirmEmail(req, res);
       if (pathname === '/api/account/password' && method === 'POST') return await handleChangePassword(req, res);
       if (pathname === '/api/logout' && method === 'POST') return handleLogout(req, res);
-if (pathname === '/api/telegram/link' && method === 'POST') return await handleTelegramLink(req, res);
-if (pathname === '/api/telegram/unlink' && method === 'POST') return await handleTelegramUnlink(req, res);
       if (pathname === '/api/redeem' && method === 'POST') return await handleRedeem(req, res);
       if (pathname === '/api/vanta-skins/key' && method === 'GET') return handleSkinsKey(req, res);
       if (pathname === '/api/vanta-skins/jar' && method === 'GET') return handleSkinsJar(req, res);
@@ -2599,11 +2402,9 @@ const canListen = (message) => {
   initAdmin();
   console.log('[vanta-site] data dir: ' + DATA_DIR);
   console.log('[vanta-site] email: ' + ((process.env.VANTA_SMTP_HOST || '').trim() ? 'SMTP ' + process.env.VANTA_SMTP_HOST : 'DEV mode (no VANTA_SMTP_HOST -> data/outbox)'));
-  console.log('[vanta-site] telegram bot: ' + ((process.env.VANTA_TG_TOKEN || '').trim() ? 'ON' + ((process.env.VANTA_TG_CHAT || '').trim() ? ' chat ' + process.env.VANTA_TG_CHAT : ' (chat id подхватится из сообщения боту)') : 'off'));
-  console.log('[vanta-site] skins key file: ' + SKINS_KEY_FILE + ' (sha256 fingerprint ' + crypto.createHash('sha256').update(Buffer.from(SKINS_KEY_HEX, 'hex')).digest('hex').slice(0, 12) + ')');
+    console.log('[vanta-site] skins key file: ' + SKINS_KEY_FILE + ' (sha256 fingerprint ' + crypto.createHash('sha256').update(Buffer.from(SKINS_KEY_HEX, 'hex')).digest('hex').slice(0, 12) + ')');
   console.log('[vanta-site] launcher: ' + LAUNCHER_PATH + (fs.existsSync(LAUNCHER_PATH) ? ' (OK)' : ' (NOT BUILT YET)'));
-  if (startTelegramBot()) console.log('[vanta-site] telegram bot polling started');
-  });
+    });
 })();
 
 process.on('SIGINT', () => { server.close(() => process.exit(0)); });

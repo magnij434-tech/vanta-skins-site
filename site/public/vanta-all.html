@@ -135,13 +135,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
 <p class="acct-title">Где вы входили</p>
 <p class="mut" id="acctLoginList" style="font-size:12.5px;margin-top:4px;line-height:1.55">Пока нет записей о входах.</p>
 </div>
-<div class="acct-box" id="acctTelegram">
-<p class="acct-title">Telegram-бот</p>
-<p class="mut" id="acctTgState" style="font-size:12.5px;margin-top:4px">Проверяю…</p>
-<button type="button" class="btn ghost" id="acctTgLink" hidden>Привязать Telegram</button>
-<button type="button" class="btn ghost" id="acctTgUnlink" hidden>Отвязать</button>
-<p class="auth-note" id="acctTgHint" role="status" style="word-break:break-word"></p>
-</div>
+
 <div class="acct-box" id="acctBind">
 <p class="acct-title">Привязка почты</p>
 <p class="mut" id="acctBoundText" style="font-size:13.5px;margin-top:4px"></p>
@@ -291,19 +285,6 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
         } else {
           lg.textContent = 'Пока нет записей о входах.';
         }
-      }
-      const tg = user.telegram || {};
-      const tgState = q('acctTgState');
-      if (tgState) {
-        if (tg.linked) {
-          tgState.textContent = 'Привязан' + (tg.username ? ' @' + tg.username : '') + (tg.linkedAt ? ' · ' + fmtDate(tg.linkedAt) : '') + '. Коды приходят и на почту, и в этот чат.';
-        } else if (tg.botEnabled) {
-          tgState.textContent = 'Не привязан. Привяжи чат — и коды будут дублироваться в Telegram.';
-        } else {
-          tgState.textContent = 'Бот не настроен на сервере (нет токена бота).';
-        }
-        q('acctTgLink').hidden = !!tg.linked || !tg.botEnabled;
-        q('acctTgUnlink').hidden = !tg.linked;
       }
       q('acctPendingText').textContent = user.pendingEmail ? 'Новая почта ждёт подтверждения: ' + user.pendingEmail : '';
       if (user.pendingEmail) { q('acctEmailBox').hidden = false; q('acctEmailVerify').hidden = false; }
@@ -587,22 +568,6 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     setSubMessage('Ключ активирован — подписка Vanta Skins активна.', false);
     render();
   }
-  async function tgLink() {
-    setAcctMsg('acctTgHint', 'Создаю ссылку…', false);
-    const res = await api('/api/telegram/link', { method: 'POST', body: '{}' });
-    if (!res || !res.ok) { setAcctMsg('acctTgHint', (res && res.error) || 'Не удалось получить ссылку.', true); return; }
-    const hint = q('acctTgHint');
-    hint.textContent = (res.instruction || '') + (res.url ? ' Ссылка уже открывается в новой вкладке.' : '');
-    if (res.url) window.open(res.url, '_blank', 'noopener');
-  }
-  async function tgUnlink() {
-    setAcctMsg('acctTgHint', 'Отвязываю…', false);
-    const res = await api('/api/telegram/unlink', { method: 'POST', body: '{}' });
-    if (!res || !res.ok) { setAcctMsg('acctTgHint', (res && res.error) || 'Не удалось отвязать.', true); return; }
-    user = res.user;
-    setAcctMsg('acctTgHint', 'Чат отвязан.', false);
-    render();
-  }
   async function logout() {
     const t = token;
     saveToken('');
@@ -649,8 +614,6 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
   q('headerDownload').addEventListener('click', downloadLauncher);
   q('authDownload').addEventListener('click', () => { if (auth.open) auth.close(); downloadLauncher(); });
   q('authLogout').addEventListener('click', logout);
-  if (q('acctTgLink')) q('acctTgLink').addEventListener('click', tgLink);
-  if (q('acctTgUnlink')) q('acctTgUnlink').addEventListener('click', tgUnlink);
   q('authClose').addEventListener('click', () => auth.close());
   auth.addEventListener('click', (e) => { if (e.target === auth) auth.close(); });
 
@@ -795,15 +758,7 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
       </div>
 
       <div class="vpgrid">
-        <div class="vpcard">
-          <h3>Telegram-бот</h3>
-          <p class="vpmut" id="vpTgState" style="margin:0 0 10px">Проверяю…</p>
-          <div class="vprow">
-            <button type="button" class="vpbtn ghost sm" id="vpBtnTgLink" hidden>Привязать Telegram</button>
-            <button type="button" class="vpbtn ghost sm" id="vpBtnTgUnlink" hidden>Отвязать</button>
-          </div>
-          <div class="vpmsg" id="vpTgMsg" style="word-break:break-word"></div>
-        </div>
+        
 
         <div class="vpcard">
           <h3>Смена пароля</h3>
@@ -948,16 +903,6 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     }).join('');
     $('vpLoginsEmpty').hidden = rows.length > 0;
 
-    var tg = u.telegram || {};
-    if (tg.linked) {
-      $('vpTgState').textContent = 'Привязан' + (tg.username ? ' @' + tg.username : '') + (tg.linkedAt ? ' · ' + fmt(tg.linkedAt) : '') + '. Коды также приходят сюда.';
-    } else if (tg.botEnabled) {
-      $('vpTgState').textContent = 'Не привязан. Привяжи — и коды будут дублироваться в Telegram.';
-    } else {
-      $('vpTgState').textContent = 'Бот не настроен на сервере (нет токена бота).';
-    }
-    $('vpBtnTgLink').hidden = !!tg.linked || !tg.botEnabled;
-    $('vpBtnTgUnlink').hidden = !tg.linked;
   }
 
   async function loadMe() {
@@ -1037,60 +982,6 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches){size();addEventListen
     msg('vpPwMsg', 'Пароль изменён.', true);
   });
 
-  $('vpBtnTgLink').addEventListener('click', async function () {
-    msg('vpTgMsg', 'Создаю ссылку…', true);
-    var r = await call('/api/telegram/link', 'POST', {});
-    if (!r.ok) return msg('vpTgMsg', r.error || 'Не удалось создать ссылку.', false);
-    msg('vpTgMsg', (r.instruction || '') + (r.url ? ' Ссылка открыта в новой вкладке.' : ''), true);
-    if (r.url) window.open(r.url, '_blank', 'noopener');
-    setTimeout(loadMe, 4000);
-  });
-  $('vpBtnTgUnlink').addEventListener('click', async function () {
-    var r = await call('/api/telegram/unlink', 'POST', {});
-    if (!r.ok) return msg('vpTgMsg', r.error || 'Не удалось отвязать.', false);
-    user = r.user; msg('vpTgMsg', 'Чат отвязан.', true); render();
-  });
-
-  /* ---------- админ: выдача ключей ---------- */
-  $('vpBtnAdmLogin').addEventListener('click', async function () {
-    var email = $('vpAdmEmail').value.trim(), pass = $('vpAdmPass').value;
-    if (!pass) return msg('vpAdmMsg', 'Введи пароль.', false);
-    var r = await call('/api/admin/login', 'POST', email ? { email: email, password: pass } : { password: pass });
-    if (!r.ok) return msg('vpAdmMsg', r.error || 'Не удалось войти в админку.', false);
-    adminToken = r.token; lsSet(ADMIN_KEY, adminToken);
-    $('vpAdmPass').value = '';
-    msg('vpAdmMsg', '');
-    tryAdminOverview();
-  });
-
-  async function tryAdminOverview() {
-    adminToken = lsGet(ADMIN_KEY) || adminToken;
-    if (!adminToken) {
-      $('vpAdminLoginBox').hidden = false; $('vpAdminPanel').hidden = true;
-      $('vpBtnAdmRefresh').hidden = true;
-      return;
-    }
-    var r = await call('/api/admin/overview', 'GET', null, true);
-    if (!r.ok) {
-      adminToken = ''; lsSet(ADMIN_KEY, '');
-      $('vpAdminLoginBox').hidden = false; $('vpAdminPanel').hidden = true;
-      return;
-    }
-    $('vpAdminLoginBox').hidden = true;
-    $('vpAdminPanel').hidden = false;
-    var me = r.me || {};
-    $('vpAdmWho').textContent = 'Вы вошли как ' + (me.email ? me.email : 'администратор по паролю');
-    var st = r.stats || {};
-    $('vpAdmStats').innerHTML = [
-      ['аккаунтов', st.accounts], ['с подпиской', st.subscribers], ['ключей', st.keys], ['свободных ключей', st.keysUnused]
-    ].map(function (p) { return '<span class="vppill">' + p[0] + ': ' + (p[1] || 0) + '</span>'; }).join('');
-    var keys = r.keys || [];
-    $('vpKeysBody').innerHTML = keys.map(function (k) {
-      var how = k.lifetime ? 'навсегда' : (k.days + ' дн.');
-      return '<tr><td class="mono">' + esc(k.prefix) + '…</td><td>' + how + '</td><td>' + k.uses + ' / ' + k.maxUses + '</td><td>' + esc(k.note || '—') + '</td><td>' + fmt(k.createdAt) + '</td><td>' +
-        (k.revoked ? '<span class="vppill no">отозван</span>' : '<button type="button" class="vpbtn danger sm" data-revoke="' + esc(k.id) + '">Отозвать</button>') + '</td></tr>';
-    }).join('') || '<tr><td colspan="6" class="vpmut">Ключей пока нет.</td></tr>';
-  }
 
   $('vpKeysBody').addEventListener('click', async function (e) {
     var btn = e.target.closest('[data-revoke]'); if (!btn) return;

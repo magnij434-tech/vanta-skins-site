@@ -2,8 +2,6 @@
 // Sends the email verification code over SMTP when configured via env vars:
 //   VANTA_SMTP_HOST, VANTA_SMTP_PORT (465/587), VANTA_SMTP_SECURE (1/0),
 //   VANTA_SMTP_USER, VANTA_SMTP_PASS, VANTA_SMTP_FROM, VANTA_SITE_PUBLIC_URL
-// Второй канал — телеграм-бот: VANTA_TG_TOKEN, VANTA_TG_CHAT (необязательно; без него chat id
-// берётся из последнего сообщения боту), VANTA_TG_API (по умолчанию https://api.telegram.org).
 // Если не настроен ни SMTP, ни бот — DEV-режим: письмо ложится в data/outbox.
 'use strict';
 
@@ -179,56 +177,6 @@ async function sendSmtp(cfg, to, subject, text) {
   }
 }
 
-// --- Телеграм-бот: второй канал доставки кода (VANTA_TG_TOKEN, VANTA_TG_CHAT) ---
-function telegramConfig() {
-  return {
-    token: (process.env.VANTA_TG_TOKEN || '').trim(),
-    chat: (process.env.VANTA_TG_CHAT || '').trim(),
-    api: (process.env.VANTA_TG_API || 'https://api.telegram.org').trim().replace(/\/+$/, ''),
-  };
-}
-
-async function telegramCall(cfg, method, payload) {
-  const res = await fetch(cfg.api + '/bot' + cfg.token + '/' + method, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload || {}),
-  });
-  let json = null;
-  try { json = await res.json(); } catch (err) { json = null; }
-  if (!json || !json.ok) throw new Error('telegram ' + method + ': ' + ((json && json.description) || ('HTTP ' + res.status)));
-  return json.result;
-}
-
-// Если chat id не задан, берём его из последнего сообщения боту (напиши боту /start и повтори).
-async function resolveTelegramChat(cfg, dataDir) {
-  if (cfg.chat) return cfg.chat;
-  const file = path.join(dataDir, 'tg-chat.json');
-  try {
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (saved && saved.chat) return String(saved.chat);
-  } catch (err) { /* нет файла — спросим у Telegram */ }
-  const updates = await telegramCall(cfg, 'getUpdates', { timeout: 0, limit: 20 });
-  let chat = '';
-  for (let i = (updates || []).length - 1; i >= 0; i--) {
-    const u = updates[i];
-    const c = (u.message && u.message.chat) || (u.channel_post && u.channel_post.chat) || null;
-    if (c && c.id) { chat = String(c.id); break; }
-  }
-  if (!chat) throw new Error('не найден чат: напиши боту любое сообщение и повтори');
-  try { fs.writeFileSync(file, JSON.stringify({ chat, at: new Date().toISOString() }), 'utf8'); } catch (err) { /* не критично */ }
-  cfg.chat = chat;
-  return chat;
-}
-
-async function sendTelegramCode(cfg, dataDir, to, code, purpose, chatOverride) {
-  const chat = chatOverride ? String(chatOverride) : await resolveTelegramChat(cfg, dataDir);
-  const what = purpose === 'change-email' ? 'Смена почты Vanta Skins' : 'Регистрация Vanta Skins';
-  const text = what + '\nПочта: ' + to + '\nКод: ' + code + '\nДействует 20 минут.';
-  await telegramCall(cfg, 'sendMessage', { chat_id: chat, text, disable_web_page_preview: true });
-  return chat;
-}
-
 // HTTPS-канал отправки почты: работает даже там, где SMTP-порты закрыты (Render free).
 // VANTA_MAIL_PROVIDER = resend | brevo, VANTA_MAIL_API_KEY = ключ, VANTA_MAIL_FROM = адрес отправителя.
 function mailApiConfig() {
@@ -324,21 +272,8 @@ async function sendVerificationEmail(options) {
     }
   }
 
-  const tg = telegramConfig();
-  let tgOk = false, tgErr = '';
-  if (tg.token) {
-    try {
-      const chat = await sendTelegramCode(tg, dataDir, to, code, options.purpose, options.telegramChat);
-      tgOk = true;
-      console.log('[vanta-mail] verification code sent to Telegram chat ' + chat + ' (bot ' + tg.token.split(':')[0] + ')');
-    } catch (err) {
-      tgErr = err.message;
-      console.error('[vanta-mail] telegram error:', err.message);
-    }
-  }
-
-  if (emailOk || tgOk) {
-    return { delivered: true, devMode: false, via: { email: emailOk, telegram: tgOk } };
+  if (emailOk) {
+    return { delivered: true, devMode: false, via: { email: true } };
   }
 
   // Ни один канал не сработал — пишем письмо в data/outbox (если DEV-режим не выключен явно).
@@ -349,24 +284,24 @@ async function sendVerificationEmail(options) {
       fs.mkdirSync(outbox, { recursive: true });
       const file = path.join(outbox, new Date().toISOString().replace(/[:.]/g, '-') + '-' + to.replace(/[^a-z0-9@._-]/gi, '_') + '.txt');
       fs.writeFileSync(file, 'To: ' + to + '\r\nSubject: ' + subject + '\r\n\r\n' + text + '\r\n', 'utf8');
-      console.log('[vanta-mail] DEV mode (no SMTP / Telegram). Letter saved: ' + file);
+      console.log('[vanta-mail] DEV mode (no SMTP). Letter saved: ' + file);
     } catch (err) {
       console.error('[vanta-mail] outbox write error:', err.message);
     }
     console.log('[vanta-mail] DEV verification code for ' + to + ': ' + code);
-    return { delivered: false, devMode: true, devCode: code, via: { email: emailOk, telegram: tgOk }, error: emailErr || tgErr || undefined };
+    return { delivered: false, devMode: true, devCode: code, via: { email: false }, error: emailErr || undefined };
   }
 
   return {
     delivered: false,
     devMode: false,
-    via: { email: emailOk, telegram: tgOk },
-    error: emailErr || tgErr || 'Почта не настроена (нужен VANTA_MAIL_API_KEY, либо VANTA_SMTP_HOST, либо VANTA_TG_TOKEN).',
+    via: { email: false },
+    error: emailErr || 'Почта не настроена (нужен VANTA_MAIL_API_KEY, либо VANTA_SMTP_HOST).',
   };
 }
 
 // Простое письмо-уведомление (например, админу о новом входе в аккаунт).
-// Каналы: SMTP, иначе Telegram-бот, иначе DEV-режим -> data/outbox.
+// Каналы: HTTPS-API (Brevo/Resend) или SMTP, иначе DEV-режим -> data/outbox.
 async function sendNoticeEmail(options) {
   const { to, subject, text, dataDir } = options;
   const cfg = smtpConfig();
@@ -393,21 +328,7 @@ async function sendNoticeEmail(options) {
     }
   }
 
-  const tg = telegramConfig();
-  let tgOk = false, tgErr = '';
-  if (!emailOk && tg.token) {
-    try {
-      const chat = await resolveTelegramChat(tg, dataDir);
-      await telegramCall(tg, 'sendMessage', { chat_id: chat, text: subject + '\n\n' + text, disable_web_page_preview: true });
-      tgOk = true;
-      console.log('[vanta-mail] notice sent to Telegram chat ' + chat);
-    } catch (err) {
-      tgErr = err.message;
-      console.error('[vanta-mail] telegram notice error:', err.message);
-    }
-  }
-
-  if (emailOk || tgOk) return { delivered: true, devMode: false, via: { email: emailOk, telegram: tgOk } };
+  if (emailOk) return { delivered: true, devMode: false, via: { email: true } };
 
   const devMode = !/^(0|false|no)$/i.test(process.env.VANTA_EMAIL_DEV == null ? '1' : process.env.VANTA_EMAIL_DEV);
   if (devMode) {
@@ -420,9 +341,9 @@ async function sendNoticeEmail(options) {
     } catch (err) {
       console.error('[vanta-mail] outbox write error:', err.message);
     }
-    return { delivered: false, devMode: true, via: { email: false, telegram: false }, error: emailErr || tgErr || undefined };
+    return { delivered: false, devMode: true, via: { email: false }, error: emailErr || undefined };
   }
-  return { delivered: false, devMode: false, via: { email: false, telegram: false }, error: emailErr || tgErr || 'Почта не настроена (нужен VANTA_MAIL_API_KEY, либо VANTA_SMTP_HOST, либо VANTA_TG_TOKEN).' };
+  return { delivered: false, devMode: false, via: { email: false }, error: emailErr || 'Почта не настроена (нужен VANTA_MAIL_API_KEY, либо VANTA_SMTP_HOST).' };
 }
 
-module.exports = { sendVerificationEmail, sendNoticeEmail, smtpConfig, telegramConfig, mailApiConfig };
+module.exports = { sendVerificationEmail, sendNoticeEmail, smtpConfig, mailApiConfig };

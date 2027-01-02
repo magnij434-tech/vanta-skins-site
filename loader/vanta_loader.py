@@ -550,10 +550,6 @@ def run_gui():
     pass_entry.configure(show="•")
     pass_entry.grid(row=2, column=1, sticky="ew", pady=3, padx=(10, 0))
 
-    tk.Label(form, text="Ключ подписки", bg=bg, fg=muted, font=("Segoe UI", 9)).grid(row=3, column=0, sticky="w", pady=3)
-    key_entry = make_entry(form, "")
-    key_entry.grid(row=3, column=1, sticky="ew", pady=3, padx=(10, 0))
-
     form.columnconfigure(1, weight=1)
 
     buttons = tk.Frame(frame, bg=bg)
@@ -610,51 +606,6 @@ def run_gui():
                 log("Вход не удался: %s" % (payload.get("error") or status))
         run_bg(task)
 
-    def do_register():
-        site = site_entry.get().strip()
-        email = email_entry.get().strip()
-        password = pass_entry.get()
-        def task():
-            status, payload = register(site, email, password)
-            if status == 200 and payload.get("token"):
-                state["token"] = payload["token"]
-                state["user"] = payload.get("user") or {}
-                sub = is_subscribed(state["user"])
-                log("Аккаунт создан, вход выполнен: %s" % email)
-                root.after(0, lambda: set_status(
-                    "Подписка Vanta Skins активна" if sub else "Аккаунт создан — оформи подписку на сайте",
-                    "#5ce08c" if sub else "#ffb454"))
-            elif status == 200:
-                log("Регистрация: %s" % (payload.get("message") or "готово"))
-            else:
-                log("Регистрация не удалась: %s" % (payload.get("error") or status))
-        run_bg(task)
-
-    def do_resend():
-        def task():
-            status, payload = resend_code(site_entry.get().strip(), email_entry.get().strip())
-            log(payload.get("message") or payload.get("error") or ("Отправлено (%s)" % status))
-        run_bg(task)
-
-    def do_redeem():
-        if not state["token"]:
-            log("Сначала войди в аккаунт.")
-            return
-        site = site_entry.get().strip()
-        key = key_entry.get().strip()
-        def task():
-            status, payload = redeem(site, state["token"], key)
-            if status == 200:
-                state["user"] = payload.get("user") or {}
-                log("Ключ активирован.")
-                sub = is_subscribed(state["user"])
-                root.after(0, lambda: set_status(
-                    "Подписка Vanta Skins активна" if sub else "Нет активной подписки",
-                    "#5ce08c" if sub else "#ffb454"))
-            else:
-                log("Ключ не активирован: %s" % (payload.get("error") or status))
-        run_bg(task)
-
     def do_inject():
         if state["busy"]:
             log("Уже идёт — подожди.")
@@ -687,8 +638,6 @@ def run_gui():
         return b
 
     add_button("Войти", do_login, primary=True)
-    add_button("Регистрация", do_register)
-    add_button("Активировать ключ", do_redeem)
     add_button("ИНЖЕКТ", do_inject, primary=True)
 
     status_label = tk.Label(frame, text="Войди в аккаунт и нажми «Инжект»", bg=bg, fg=muted, font=("Segoe UI", 9))
