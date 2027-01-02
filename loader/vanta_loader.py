@@ -573,10 +573,10 @@ def close_running_minecraft(log=print):
                 buf = ctypes.create_unicode_buffer(n + 1)
                 user32.GetWindowTextW(hwnd, buf, n + 1)
                 title = buf.value or ""
-                if "Minecraft" not in title:
-                    return True
                 pid = wintypes.DWORD(0)
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if not pid.value or not _looks_like_minecraft(title, pid.value):
+                    return True
                 found.append((hwnd, pid.value, title))
             except Exception:
                 pass
@@ -588,7 +588,32 @@ def close_running_minecraft(log=print):
             log("Закрываю уже запущенный Minecraft: %s" % title)
             user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
         if found:
-            time.sleep(3)
+            time.sleep(2)
+            deadline = time.time() + 20
+            while time.time() < deadline and found:
+                alive = []
+                for hwnd, pid, title in found:
+                    try:
+                        h = user32.OpenProcess(0x1000, False, int(pid))
+                    except Exception:
+                        h = 0
+                    if h:
+                        import ctypes as _ct
+                        from ctypes import wintypes as _wt
+                        code = _wt.DWORD(0)
+                        _ct.windll.kernel32.GetExitCodeProcess(h, _ct.byref(code))
+                        _ct.windll.kernel32.CloseHandle(h)
+                        if code.value == 259:  # STILL_ACTIVE
+                            alive.append((hwnd, pid, title))
+                if not alive:
+                    break
+                time.sleep(0.5)
+                for hwnd, pid, title in alive:
+                    if time.time() > deadline - 12:
+                        try:
+                            user32.PostMessageW(hwnd, 0x0010, 0, 0)
+                        except Exception:
+                            pass
         return bool(found)
     except Exception:
         return False
@@ -1081,13 +1106,12 @@ def run_web_ui():
 
         err_text = str(result.get("error") or "агент вернул ошибку")
         log("Attach: " + err_text)
-        if "без Fabric" in err_text:
-            log("Vanilla не принимает мод на ходу — перезапускаю игру через Fabric...")
-            inject(site, token, log)
-            set_status("SUCCESS", "Minecraft перезапущен с Vanta Skins")
-            set_progress(1.0)
-            return
-        raise RuntimeError(err_text)
+        log("На ходу мод не подключить — закрываю и перезапускаю Minecraft с Vanta Skins...")
+        set_status("LOADING", "Перезапуск Minecraft с модом")
+        inject(site, token, log)
+        set_status("SUCCESS", "Minecraft перезапущен с Vanta Skins")
+        set_progress(1.0)
+        return
 
     # ---------- фоновые наблюдатели ----------
     def poll_process():
@@ -1315,6 +1339,72 @@ def load_fonts(site, log=print):
     return {"manrope": "Manrope", "display": "Unbounded"}
 
 
+def _process_cmdline(pid):
+    """Командная строка процесса (чтение PEB, x64)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        ntdll = ctypes.windll.ntdll
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.ReadProcessMemory.restype = wintypes.BOOL
+        h = k32.OpenProcess(0x1000 | 0x0010, False, int(pid))
+        if not h:
+            return ""
+        try:
+            class PBI(ctypes.Structure):
+                _fields_ = [("Reserved1", ctypes.c_void_p),
+                            ("PebBaseAddress", ctypes.c_void_p),
+                            ("Reserved2", ctypes.c_void_p),
+                            ("Reserved3", ctypes.c_void_p),
+                            ("UniqueProcessId", ctypes.c_void_p),
+                            ("Reserved4", ctypes.c_void_p)]
+
+            pbi = PBI()
+            ret = ctypes.c_ulong(0)
+            if ntdll.NtQueryInformationProcess(h, 0, ctypes.byref(pbi), ctypes.sizeof(pbi), ctypes.byref(ret)) != 0:
+                return ""
+            peb = pbi.PebBaseAddress
+            if not peb:
+                return ""
+
+            def rd(addr, buf, size):
+                got = ctypes.c_size_t(0)
+                return k32.ReadProcessMemory(h, ctypes.c_void_p(addr), ctypes.byref(buf), size, ctypes.byref(got))
+
+            params = ctypes.c_void_p()
+            if not rd(peb + 0x20, params, 8) or not params.value:
+                return ""
+            ln = ctypes.c_ushort()
+            if not rd(params.value + 0x70, ln, 2) or ln.value < 4:
+                return ""
+            ptr = ctypes.c_void_p()
+            if not rd(params.value + 0x78, ptr, 8) or not ptr.value:
+                return ""
+            buf = ctypes.create_unicode_buffer(ln.value // 2 + 1)
+            if not rd(ptr.value, buf, ln.value):
+                return ""
+            return buf.value
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return ""
+
+
+def _looks_like_minecraft(title, pid):
+    """Окно принадлежит Minecraft: по заголовку или по командной строке Java-процесса."""
+    low = (title or "").lower()
+    if ("minecraft" in low or "lunar client" in low or "axolotl" in low
+            or "feather" in low or "badlion" in low):
+        return True
+    exe = _process_exe(pid).lower()
+    if exe.endswith("javaw.exe") or exe.endswith("java.exe"):
+        cmd = _process_cmdline(pid).lower()
+        return ("net.minecraft" in cmd or "minecraft.client.main" in cmd or ".minecraft" in cmd)
+    return False
+
+
 def _window_processes():
     """Окна Minecraft: [(pid, заголовок), ...]."""
     try:
@@ -1338,11 +1428,11 @@ def _window_processes():
                 user32.GetWindowTextW(hwnd, buf, n + 1)
                 title = buf.value or ""
                 low = title.lower()
-                if "minecraft" not in low and "lunar client" not in low:
-                    return True
                 pid = wintypes.DWORD(0)
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                if pid.value:
+                if not pid.value:
+                    return True
+                if _looks_like_minecraft(title, pid.value):
                     found.append((pid.value, title))
             except Exception:
                 pass
@@ -1402,7 +1492,7 @@ def ensure_attach_jar(site, log=print):
     if os.path.isfile(local) and os.path.getsize(local) > 512:
         return local
     cache_dir = os.path.join(os.environ.get("LOCALAPPDATA") or here, "Vanta", "loader")
-    cached = os.path.join(cache_dir, "vanta-attach.jar")
+    cached = os.path.join(cache_dir, "vanta-attach-v2.jar")
     if os.path.isfile(cached) and os.path.getsize(cached) > 512:
         return cached
     os.makedirs(cache_dir, exist_ok=True)
@@ -1745,13 +1835,11 @@ def run_tk_gui():
 
             err_text = str(result.get("error") or "агент вернул ошибку")
             log("Attach: " + err_text)
-            if "без Fabric" in err_text:
-                log("Vanilla не принимает мод на ходу — перезапускаю игру через Fabric...")
-                inject(site, token, log)
-                root.after(0, lambda: set_status("SUCCESS", "Minecraft перезапущен с Vanta Skins", C["ok"]))
-                root.after(0, lambda: set_progress(1.0))
-                return
-            raise RuntimeError(err_text)
+            log("На ходу мод не подключить — закрываю и перезапускаю Minecraft с Vanta Skins...")
+            inject(site, token, log)
+            root.after(0, lambda: set_status("SUCCESS", "Minecraft перезапущен с Vanta Skins", C["ok"]))
+            root.after(0, lambda: set_progress(1.0))
+            return
         run_bg(task)
 
     button(456, 374, 116, 36, "В О Й Т И", do_login, primary=True)
