@@ -2056,6 +2056,54 @@ async function handleAdminMailTest(req, res) {
   });
 }
 
+// ---------- рассылка письма всем аккаунтам ----------
+// Шлёт письмо каждому аккаунту (по желанию — только с активной подпиской).
+// Работает через тот же канал, что и коды: Brevo/Resend по HTTPS, SMTP или телеграм-бот.
+async function handleAdminBroadcast(req, res) {
+  const session = requireAdmin(req, res);
+  if (!session) return;
+  let body;
+  try { body = await readJson(req); } catch (err) { return sendJson(res, err.status || 400, { ok: false, error: err.message }); }
+  const subject = clean(body.subject, 150);
+  const text = String(body.text || '').trim().slice(0, 4000);
+  if (!subject) return sendJson(res, 400, { ok: false, error: 'Напиши тему письма.' });
+  if (!text) return sendJson(res, 400, { ok: false, error: 'Напиши текст письма.' });
+  const onlyActive = !!body.onlySubscribed;
+  const targets = [];
+  for (const a of readAccounts()) {
+    if (!a || !a.email || a.banned) continue;
+    if (onlyActive && !entitlementOf(a).active) continue;
+    if (targets.indexOf(a.email) < 0) targets.push(a.email);
+  }
+  if (!targets.length) return sendJson(res, 200, { ok: true, total: 0, sent: 0, failed: 0, errors: [] });
+
+  let sent = 0, failed = 0, devMode = false, index = 0;
+  const errors = [];
+  async function worker() {
+    while (index < targets.length) {
+      const to = targets[index++];
+      try {
+        const out = await sendNoticeEmail({ to, subject, text, dataDir: DATA_DIR });
+        if (out && out.devMode) devMode = true;
+        if (out && out.delivered) { sent += 1; }
+        else {
+          failed += 1;
+          if (errors.length < 5) errors.push(maskEmail(to) + ': ' + ((out && out.error) || 'не отправлено'));
+        }
+      } catch (err) {
+        failed += 1;
+        if (errors.length < 5) errors.push(maskEmail(to) + ': ' + (err && err.message));
+      }
+    }
+  }
+  const workers = [];
+  for (let i = 0; i < Math.min(5, targets.length); i++) workers.push(worker());
+  await Promise.all(workers);
+  audit(req, 'broadcast', { subject, total: targets.length, sent, failed, onlySubscribed: onlyActive });
+  console.log('[vanta-site] broadcast: ' + sent + '/' + targets.length + ' (failed ' + failed + ')');
+  sendJson(res, 200, { ok: sent > 0, total: targets.length, sent, failed, devMode, errors, subject });
+}
+
 // ---------- настройки почты из админки (data/mail.json) ----------
 const MAIL_CFG_FILE = path.join(DATA_DIR, 'mail.json');
 const MAIL_ENV_MAP = {
@@ -2438,6 +2486,7 @@ if (pathname === '/api/telegram/unlink' && method === 'POST') return await handl
       if (pathname === '/api/admin/password' && method === 'POST') return await handleAdminPassword(req, res);
       if (pathname === '/api/admin/logs' && method === 'GET') return handleAdminLogs(req, res, url);
   if (pathname === '/api/admin/mail/test' && method === 'POST') return await handleAdminMailTest(req, res);
+  if (pathname === '/api/admin/broadcast' && method === 'POST') return await handleAdminBroadcast(req, res);
   if (pathname === '/api/admin/mail' && method === 'GET') return await handleAdminMailConfig(req, res);
   if (pathname === '/api/admin/mail' && method === 'POST') return await handleAdminMailConfig(req, res);
       return sendJson(res, 404, { ok: false, error: 'Неизвестный метод API.' });

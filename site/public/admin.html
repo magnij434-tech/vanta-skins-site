@@ -220,6 +220,23 @@
       <div class="mut" id="mailState" style="font-size:12px;margin-top:8px"></div>
     </div>
 
+    <!-- РАССЫЛКА -->
+    <div class="card" id="broadcastCard">
+      <h2>Рассылка письма всем</h2>
+      <p class="mut" style="font-size:13px;margin:0 0 10px">Письмо уйдёт всем зарегистрированным аккаунтам через тот же канал, что и коды (настраивается в блоке «Почта» выше). Сначала нажми там «Проверить почту».</p>
+      <label>Тема</label>
+      <input id="bcSubject" maxlength="150" placeholder="Например: Vanta Skins — обновление мода">
+      <label>Текст письма</label>
+      <textarea id="bcText" rows="6" placeholder="Текст письма…"></textarea>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:400">
+        <input id="bcOnlySub" type="checkbox" style="width:auto"> Только с активной подпиской
+      </label>
+      <div class="row" style="margin-top:10px">
+        <button id="bcSend">Разослать всем</button>
+      </div>
+      <div class="mut" id="bcState" style="font-size:12px;margin-top:8px"></div>
+    </div>
+
     <!-- ПАРОЛЬ -->
     <div class="card">
       <h2>Пароль администратора</h2>
@@ -564,7 +581,7 @@
   q('logRefresh').addEventListener('click', loadLogs);
   q('mailTest').addEventListener('click', async () => {
     q('mailInfo').textContent = 'Отправляю тестовое письмо…';
-    const out = await api('/api/admin/mail/test', 'POST', {});
+    const out = await api('/api/admin/mail/test', { method: 'POST', body: {} });
     if (out.ok) q('mailInfo').textContent = 'Письмо ушло на ' + (out.to || '') + ' (канал: ' + (out.channel || '—') + ').';
     else q('mailInfo').textContent = 'Почта не ушла: ' + (out.error || 'канал не настроен') + (out.devMode ? ' Режим разработки: код показывается на экране.' : '');
   });
@@ -583,23 +600,41 @@
     if (out.ok) renderMail(out.mail);
   }
   q('mailSave').addEventListener('click', async () => {
-    const out = await api('/api/admin/mail', 'POST', {
+    const out = await api('/api/admin/mail', { method: 'POST', body: {
       provider: q('mailProvider').value, apiKey: q('mailKey').value.trim(), from: q('mailFrom').value.trim(),
-    });
+    } });
     if (!out.ok) { q('mailState').textContent = out.error || 'Не сохранилось.'; return; }
     q('mailKey').value = '';
     renderMail(out.mail);
   });
   q('mailClear').addEventListener('click', async () => {
-    const out = await api('/api/admin/mail', 'POST', { clear: true });
+    const out = await api('/api/admin/mail', { method: 'POST', body: { clear: true } });
     if (out.ok) renderMail(out.mail);
     q('mailState').textContent = out.ok ? 'Настройки почты очищены.' : (out.error || 'Не удалось.');
   });
   q('mailTest2').addEventListener('click', async () => {
     q('mailInfo').textContent = 'Отправляю тестовое письмо…';
-    const out = await api('/api/admin/mail/test', 'POST', {});
+    const out = await api('/api/admin/mail/test', { method: 'POST', body: {} });
     if (out.ok) q('mailInfo').textContent = 'Письмо ушло на ' + (out.to || '') + ' (канал: ' + (out.channel || '—') + ').';
     else q('mailInfo').textContent = 'Почта не ушла: ' + (out.error || 'канал не настроен');
+  });
+
+  // ---------- рассылка писем ----------
+  q('bcSend').addEventListener('click', async () => {
+    const subject = q('bcSubject').value.trim();
+    const text = q('bcText').value.trim();
+    if (!subject || !text) { q('bcState').textContent = 'Нужны тема и текст письма.'; return; }
+    if (!confirm('Разослать письмо всем аккаунтам?')) return;
+    q('bcState').textContent = 'Рассылаю…';
+    const out = await api('/api/admin/broadcast', { method: 'POST', body: { subject, text, onlySubscribed: q('bcOnlySub').checked } });
+    if (out.ok && out.total === 0) { q('bcState').textContent = 'Нет подходящих аккаунтов.'; return; }
+    if (out.ok) {
+      q('bcState').textContent = 'Ушло: ' + out.sent + ' из ' + out.total +
+        (out.failed ? ' · ошибок: ' + out.failed : '') +
+        (out.devMode ? ' · DEV-режим: письма не уходят, пока не задан ключ почты' : '');
+    } else {
+      q('bcState').textContent = 'Не ушло: ' + (out.error || (out.errors && out.errors[0]) || 'канал почты не настроен');
+    }
   });
 
   // ---------- администраторы ----------
