@@ -1114,9 +1114,11 @@ def run_web_ui():
 
         err_text = str(result.get("error") or "агент вернул ошибку")
         log("Attach: " + err_text)
-        log("На ходу мод не подключить — закрываю и перезапускаю Minecraft с Vanta Skins...")
-        set_status("LOADING", "Перезапуск Minecraft с модом")
-        inject(site, token, log)
+        log("На ходу мод не подключить — закрываю игру и перезапускаю тот же клиент с Vanta Skins...")
+        set_status("LOADING", "Перезапуск клиента с модом")
+        if not relaunch_same_client(mod_jar, log):
+            log("Свой клиент не распознан — запускаю Minecraft с Fabric.")
+            inject(site, token, log)
         set_status("SUCCESS", "Minecraft перезапущен с Vanta Skins")
         set_progress(1.0)
         return
@@ -1488,6 +1490,107 @@ def _window_processes():
     except Exception:
         pass
     return found
+
+
+def _split_cmdline(cmd):
+    """Разбить командную строку Windows на аргументы так же, как Java."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        fn = ctypes.windll.shell32.CommandLineToArgvW
+        fn.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+        fn.restype = ctypes.POINTER(wintypes.LPWSTR)
+        argc = ctypes.c_int(0)
+        ptr = fn(cmd, ctypes.byref(argc))
+        if not ptr:
+            return []
+        try:
+            return [ptr[i] for i in range(argc.value)]
+        finally:
+            ctypes.windll.kernel32.LocalFree(ptr)
+    except Exception:
+        return []
+
+
+def _expand_argfile(argv):
+    """Раскрыть @argfile (TLauncher/legacy) в обычные аргументы."""
+    out = []
+    for a in argv:
+        if a.startswith("@") and os.path.isfile(a[1:]):
+            try:
+                with open(a[1:], "r", encoding="utf-8", errors="ignore") as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        if len(line) > 1 and line[0] == '"' and line[-1] == '"':
+                            line = line[1:-1]
+                        out.append(line)
+                continue
+            except Exception:
+                pass
+        out.append(a)
+    return out
+
+
+def _client_launch_argv(pid):
+    """Полная команда запуска живого клиента: [exe, args...]."""
+    cmd = _process_cmdline(pid)
+    if not cmd:
+        return []
+    argv = _split_cmdline(cmd)
+    if not argv:
+        return []
+    exe = argv[0]
+    rest = _expand_argfile(argv[1:])
+    return [exe] + rest
+
+
+def _client_game_dir(argv):
+    """--gameDir из аргументов запуска (или '')."""
+    for i, a in enumerate(argv):
+        if a == "--gameDir" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--gameDir="):
+            return a.split("=", 1)[1]
+    return ""
+
+
+def relaunch_same_client(mod_jar, log=print):
+    """Закрыть игру и запустить ТОТ ЖЕ клиент (тот же exe и те же аргументы) c модом.
+
+    Возвращает True, если клиент перезапущен.
+    """
+    try:
+        wins = _window_processes()
+        if not wins:
+            return False
+        pid = wins[0][0]
+        argv = _client_launch_argv(pid)
+        if len(argv) < 2:
+            return False
+        low = " ".join(argv).lower()
+        if "fabric" not in low:
+            return False
+        exe, rest = argv[0], argv[1:]
+        # убираем старые значения addMods, если были
+        rest = [a for a in rest if not a.startswith("-Dfabric.addMods=")]
+        cwd = _client_game_dir(argv) or ""
+        close_running_minecraft(log)
+        new_argv = [exe, "-Dfabric.addMods=%s" % mod_jar] + rest
+        kwargs = {}
+        if cwd and os.path.isdir(cwd):
+            kwargs["cwd"] = cwd
+        subprocess.Popen(new_argv, close_fds=True, **kwargs)
+        log("Клиент перезапущен с Vanta Skins (тот же профиль и моды).")
+        return True
+    except Exception as err:
+        try:
+            log("Не удалось перезапустить свой клиент: %s" % err)
+        except Exception:
+            pass
+        return False
 
 
 def _process_exe(pid):
