@@ -190,8 +190,8 @@ dialog{background:linear-gradient(180deg,#181328,#100c1a);border-color:rgba(168,
 <div class="dl-step"><span class="dl-n">1</span><div><b>Поставь Python</b><p>Скачай с <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">python.org</a> и отметь «Add python.exe to PATH». <b>IDLE</b> ставится вместе с Python.</p></div></div>
 <div class="dl-step"><span class="dl-n">2</span><div><b>Скачай инжектор</b><p>Нажми «Скачать Python-IDLE инжектор» — придёт персональный <span class="mono">vanta_skins.py</span>, зашифрованный под твой аккаунт.</p></div></div>
 <div class="dl-step"><span class="dl-n">3</span><div><b>Открой в IDLE</b><p>Правый клик по файлу → <b>Edit with IDLE</b> → меню <b>Run → Run Module</b> (или <b>F5</b>).</p></div></div>
-<div class="dl-step"><span class="dl-n">4</span><div><b>Нажми «ИНЖЕКТ»</b><p>Войди тем же аккаунтом и жми «ИНЖЕКТ»: скрипт скачает мод в приватную папку, подключит его к Fabric через <span class="mono">-Dfabric.addMods</span> и запустит Minecraft.</p></div></div>
-<div class="dl-step"><span class="dl-n">5</span><div><b>Закрыл игру — мод удалён</b><p>Мод затёрт случайными байтами. Каждый запуск — новая случайная папка и новое имя файла.</p></div></div>
+<div class="dl-step"><span class="dl-n">4</span><div><b>Нажми LOAD</b><p>Окно найдёт Minecraft, покажет процесс, PID и версию Java. Войди тем же аккаунтом и жми <span class="mono">LOAD</span>: статусы пройдут путь <span class="mono">CHECKING → CONNECTING → LOADING → SUCCESS</span>.</p></div></div>
+<div class="dl-step"><span class="dl-n">5</span><div><b>Если игра без Fabric — перезапуск</b><p>Если Minecraft запущен без Fabric, мод подключит Java Agent на ходу (через Attach API). Если игра «ванильная» — лоадер сам перезапустит её через Fabric и подключит мод при старте.</p></div></div>
 </div>
 <p class="mut dl-idle-foot">Без IDLE так же: Shift + правый клик в папке с файлом → «Открыть окно PowerShell» → <span class="mono">python vanta_skins.py</span>.</p>
 </div>

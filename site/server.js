@@ -2503,6 +2503,21 @@ const server = http.createServer(async (req, res) => {
     }
     return;
   }
+  if (pathname === '/loader/vanta-attach.jar' || pathname === '/vanta-attach.jar') {
+    try {
+      const data = fs.readFileSync(path.join(ROOT, '..', 'loader', 'vanta-attach.jar'));
+      res.writeHead(200, {
+        'Content-Type': 'application/java-archive',
+        'Content-Length': data.length,
+        'Cache-Control': 'no-cache',
+      });
+      res.end(method === 'HEAD' ? undefined : data);
+    } catch (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('vanta-attach.jar not found');
+    }
+    return;
+  }
   if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Not Found');
