@@ -1113,7 +1113,10 @@ def run_web_ui():
             return
 
         err_text = str(result.get("error") or "агент вернул ошибку")
-        log("Attach: " + err_text)
+        if "Mixin" in err_text or "MixinBootstrap" in err_text:
+            log("Fabric: горячий attach недоступен — перезапускаю клиент с Vanta Skins.")
+        else:
+            log("Attach: " + err_text)
         log("На ходу мод не подключить — закрываю игру и перезапускаю тот же клиент с Vanta Skins...")
         set_status("LOADING", "Перезапуск клиента с модом")
         if not relaunch_same_client(mod_jar, log):
