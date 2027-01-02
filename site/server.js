@@ -2518,6 +2518,27 @@ const server = http.createServer(async (req, res) => {
     }
     return;
   }
+  if (pathname.startsWith('/loader/fonts/')) {
+    const fname = path.basename(pathname);
+    if (!/^[A-Za-z0-9._-]+\.ttf$/.test(fname)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    try {
+      const data = fs.readFileSync(path.join(ROOT, '..', 'loader', 'fonts', fname));
+      res.writeHead(200, {
+        'Content-Type': 'font/ttf',
+        'Content-Length': data.length,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      res.end(method === 'HEAD' ? undefined : data);
+    } catch (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('font not found');
+    }
+    return;
+  }
   if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Not Found');

@@ -653,23 +653,79 @@ def inject(site, token, log=print):
 
 
 # --------------------------------------------------------------------------
-# GUI (tkinter) — Vanta Loader: тёмный интерфейс, статусы, PID, Java, логи
+# GUI (tkinter) — Vanta Loader
 # --------------------------------------------------------------------------
 
 PALETTE = {
-    "bg": "#0B0912",
-    "panel": "#15111F",
-    "panel2": "#1D1730",
+    "bg": "#0A0812",
+    "panel": "#14101F",
+    "panel2": "#1B1530",
     "border": "#241C38",
-    "text": "#EDE9F7",
-    "muted": "#8B82A6",
-    "dim": "#6A6284",
+    "text": "#EFEAFB",
+    "muted": "#8E86A8",
+    "dim": "#655D80",
     "accent": "#A989FF",
     "accent2": "#5A31D6",
+    "accent3": "#7B4DFF",
     "ok": "#63E6A0",
     "warn": "#FFB454",
     "err": "#FF6B7A",
 }
+
+FONT_FILES = ["Manrope-500.ttf", "Manrope-700.ttf", "Unbounded-600.ttf"]
+
+
+def _fonts_dir():
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.getcwd(), "Vanta", "loader", "fonts")
+
+
+def ensure_fonts(site, log=print):
+    """Скачивает шрифты Manrope/Unbounded, если их нет рядом."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    local = os.path.join(here, "fonts")
+    target = _fonts_dir()
+    os.makedirs(target, exist_ok=True)
+    for name in FONT_FILES:
+        found = None
+        for folder in (local, target):
+            p = os.path.join(folder, name)
+            if os.path.isfile(p) and os.path.getsize(p) > 10000:
+                found = p
+                break
+        if found:
+            continue
+        try:
+            url = site.rstrip("/") + "/loader/fonts/" + name
+            log("Скачиваю шрифт " + name)
+            with urllib.request.urlopen(url, timeout=30) as resp:
+                data = resp.read()
+            with open(os.path.join(target, name), "wb") as fh:
+                fh.write(data)
+        except Exception as err:
+            log("Шрифт %s не скачался: %s" % (name, err))
+            return False
+    return True
+
+
+def load_fonts(site, log=print):
+    """Регистрирует шрифты в процессе. Возвращает имена семейств для tk."""
+    local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+    target = _fonts_dir()
+    ensure_fonts(site, log)
+    try:
+        import ctypes
+        gdi = ctypes.windll.gdi32
+        for folder in (local, target):
+            for name in FONT_FILES:
+                p = os.path.join(folder, name)
+                if os.path.isfile(p):
+                    try:
+                        gdi.AddFontResourceExW(p, 0x10, 0)
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    return {"manrope": "Manrope", "display": "Unbounded"}
 
 
 def _window_processes():
@@ -764,7 +820,7 @@ def ensure_attach_jar(site, log=print):
         return cached
     os.makedirs(cache_dir, exist_ok=True)
     url = site.rstrip("/") + "/loader/vanta-attach.jar"
-    log("Скачиваю attach-агент: " + url)
+    log("Скачиваю attach-агент")
     with urllib.request.urlopen(url, timeout=60) as resp, open(cached, "wb") as fh:
         while True:
             chunk = resp.read(1 << 16)
@@ -796,131 +852,136 @@ def attach_to(pid, agent_jar, mod_jar, java_exe, log=print):
 
 def run_gui():
     import tkinter as tk
-    from tkinter import messagebox, scrolledtext
     import threading
 
     C = PALETTE
-    state = {"token": None, "user": None, "busy": False, "status": "WAITING", "pid": None,
-             "prog": 0.0, "anim": None}
+    site = DEFAULT_SITE
+    fonts = load_fonts(site, lambda m: None)
+
+    W, H = 880, 860
+    state = {"token": None, "user": None, "busy": False, "status": "WAITING",
+             "pid": None, "prog": 0.0, "pulse": 0}
 
     root = tk.Tk()
     root.title("Vanta Skins Loader")
-    root.geometry("760x760")
-    root.minsize(720, 680)
+    root.geometry("%dx%d" % (W, H))
+    root.resizable(False, False)
     root.configure(bg=C["bg"])
+    try:
+        import ctypes
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+    except Exception:
+        pass
 
-    def rrect(cv, x1, y1, x2, y2, r, fill, outline=None, width=1):
+    cv = tk.Canvas(root, width=W, height=H, bg=C["bg"], highlightthickness=0, bd=0)
+    cv.pack(fill="both", expand=True)
+
+    def f(size, kind="manrope", bold=False):
+        fam = fonts.get(kind) or ("Manrope" if kind == "manrope" else "Unbounded")
+        return (fam, size, "bold") if bold else (fam, size)
+
+    def rrect(x1, y1, x2, y2, r, fill, outline=None, width=1, tags=None):
+        if x2 - x1 < 2 * r:
+            r = max(0, (x2 - x1) / 2.0 - 0.5)
         pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
                x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
-        return cv.create_polygon(pts, smooth=True, fill=fill,
-                                 outline=outline or fill, width=width)
+        return cv.create_polygon(pts, smooth=True, fill=fill, outline=outline or fill,
+                                 width=width, tags=tags or ())
 
-    # ---------------- шапка ----------------
-    head = tk.Frame(root, bg=C["bg"])
-    head.pack(fill="x", padx=28, pady=(20, 0))
+    # ---------- фон: вертикальный градиент + свечение ----------
+    for y in range(0, H, 2):
+        k = y / float(H)
+        r_ = int(10 + 8 * k)
+        g_ = int(8 + 4 * k)
+        b_ = int(18 + 16 * k)
+        cv.create_line(0, y, W, y, fill="#%02X%02X%02X" % (r_, g_, b_), width=2)
 
-    logo = tk.Canvas(head, width=44, height=44, bg=C["bg"], highlightthickness=0)
-    logo.pack(side="left")
-    logo.create_polygon(22, 2, 27, 17, 42, 22, 27, 27, 22, 42, 17, 27, 2, 22, 17, 17,
+    for i in range(28):
+        k = i / 27.0
+        col = "#%02X%02X%02X" % (11 + int(22 * k), 9 + int(12 * k), 18 + int(46 * k))
+        cv.create_oval(250 - 380 * k, -260 - 200 * k, 630 + 380 * k, 140 + 200 * k,
+                       outline=col, width=2)
+
+    # ---------- шапка ----------
+    star = tk.Canvas(root, width=54, height=54, bg=C["bg"], highlightthickness=0)
+    star.place(x=32, y=24)
+    star.create_polygon(27, 2, 32, 22, 52, 27, 32, 32, 27, 52, 22, 32, 2, 27, 22, 22,
                         fill=C["accent"], outline="")
-    logo.create_polygon(22, 13, 25, 19, 31, 22, 25, 25, 22, 31, 19, 25, 13, 22, 19, 19,
+    star.create_polygon(27, 15, 30, 24, 39, 27, 30, 30, 27, 39, 24, 30, 15, 27, 24, 24,
                         fill=C["bg"], outline="")
 
-    titles = tk.Frame(head, bg=C["bg"])
-    titles.pack(side="left", padx=(12, 0))
-    tk.Label(titles, text="VANTA SKINS", bg=C["bg"], fg=C["text"],
-             font=("Segoe UI Semibold", 19)).pack(anchor="w")
-    tk.Label(titles, text="L O A D E R", bg=C["bg"], fg=C["dim"],
-             font=("Segoe UI", 8)).pack(anchor="w")
+    cv.create_text(98, 28, text="VANTA SKINS", anchor="nw", fill=C["text"], font=f(21, "display"))
+    cv.create_text(100, 62, text="I N J E C T O R   ·   P Y T H O N   I D L E", anchor="nw",
+                   fill=C["dim"], font=f(7))
 
-    tk.Label(head, text="vanta-skins.onrender.com", bg=C["bg"], fg=C["dim"],
-             font=("Segoe UI", 8)).pack(side="right", pady=14)
+    rrect(760, 32, 848, 60, 14, C["panel"], C["border"])
+    cv.create_text(804, 46, text="v1.0", fill=C["muted"], font=f(8, "manrope", True))
 
-    # ---------------- аккаунт ----------------
-    acc = tk.Frame(root, bg=C["bg"])
-    acc.pack(fill="x", padx=28, pady=(14, 0))
+    # ---------- статус ----------
+    rrect(32, 96, 848, 248, 24, C["panel"], C["border"])
+    dot = cv.create_oval(60, 126, 76, 142, fill=C["muted"], outline="")
+    st_name = cv.create_text(98, 118, text="WAITING", anchor="nw", fill=C["muted"], font=f(23, "display"))
+    st_hint = cv.create_text(98, 162, text="Запусти Minecraft и вернись сюда", anchor="nw",
+                             fill=C["muted"], font=f(10))
+    pct = cv.create_text(820, 122, text="0%", anchor="ne", fill=C["dim"], font=f(24, "display"))
+    cv.create_text(820, 166, text="Г О Т О В Н О С Т Ь", anchor="ne", fill=C["dim"], font=f(7))
 
-    def small_entry(parent, width=20, show=None):
-        e = tk.Entry(parent, bg=C["panel"], fg=C["text"], insertbackground=C["text"],
-                     relief="flat", highlightthickness=1, highlightbackground=C["border"],
-                     highlightcolor=C["accent"], font=("Segoe UI", 10), width=width)
+    BX1, BX2, BY1, BY2 = 60, 820, 208, 218
+    rrect(BX1, BY1, BX2, BY2, 5, C["panel2"])
+    bar_fill = rrect(BX1, BY1, BX1 + 6, BY2, 5, C["accent"])
+
+    # ---------- метрики ----------
+    tiles = [("П Р О Ц Е С С", "не найден"), ("P I D", "—"), ("J A V A", "—"), ("П О Д П И С К А", "—")]
+    TY1, TY2, GAP = 264, 352, 12
+    TW = (816 - GAP * 3) / 4.0
+    tile_val = []
+    for i, (cap, val) in enumerate(tiles):
+        x1 = 32 + i * (TW + GAP)
+        rrect(x1, TY1, x1 + TW, TY2, 16, C["panel"], C["border"])
+        cv.create_text(x1 + 16, TY1 + 14, text=cap, anchor="nw", fill=C["dim"], font=f(7))
+        tile_val.append(cv.create_text(x1 + 16, TY1 + 40, text=val, anchor="nw",
+                                       fill=C["text"], font=f(12, "manrope", True)))
+
+    # ---------- поля и кнопки ----------
+    def make_entry(x, width, show=None, value=""):
+        rrect(x, 374, x + width, 410, 12, C["panel"], C["border"])
+        e = tk.Entry(root, bg=C["panel"], fg=C["text"], insertbackground=C["text"],
+                     relief="flat", bd=0, highlightthickness=0, font=f(10))
         if show:
             e.configure(show=show)
+        if value:
+            e.insert(0, value)
+        e.place(x=x + 12, y=380, width=width - 24, height=24)
         return e
 
-    site_entry = small_entry(acc, 22)
-    site_entry.insert(0, DEFAULT_SITE)
-    site_entry.pack(side="left")
-    email_entry = small_entry(acc, 20)
-    email_entry.pack(side="left", padx=(8, 0))
-    pass_entry = small_entry(acc, 12, show="•")
-    pass_entry.pack(side="left", padx=(8, 0))
+    email_entry = make_entry(32, 236)
+    pass_entry = make_entry(276, 170, show="•")
 
-    # ---------------- статус ----------------
-    status_cv = tk.Canvas(root, width=704, height=96, bg=C["bg"], highlightthickness=0)
-    status_cv.pack(padx=28, pady=(16, 0))
-    rrect(status_cv, 1, 1, 703, 95, 16, C["panel"], C["border"])
-    status_dot = status_cv.create_oval(26, 30, 40, 44, fill=C["muted"], outline="")
-    status_name = status_cv.create_text(54, 33, text="WAITING", anchor="w", fill=C["muted"],
-                                        font=("Segoe UI Semibold", 15))
-    status_hint = status_cv.create_text(54, 58, text="Запусти Minecraft и вернись сюда",
-                                        anchor="w", fill=C["muted"], font=("Segoe UI", 9))
-    status_cv.create_text(676, 33, text="VANTA INJECTOR", anchor="e", fill=C["dim"],
-                          font=("Segoe UI", 7))
+    def button(x, y, w, h, text, command, primary=False, size=8):
+        tag = "btn_%d_%d" % (x, y)
+        rrect(x, y, x + w, y + h, 12, C["accent2"] if primary else C["panel"],
+              C["accent"] if primary else C["border"], tags=tag)
+        col = "#F4EFFF" if primary else C["muted"]
+        txt = cv.create_text(x + w / 2.0, y + h / 2.0 + 1, text=text, fill=col,
+                             font=f(size, "manrope", True), tags=tag)
+        cv.tag_bind(tag, "<Button-1>", lambda _e: command())
+        cv.tag_bind(tag, "<Enter>", lambda _e: cv.itemconfigure(txt, fill="#FFFFFF"))
+        cv.tag_bind(tag, "<Leave>", lambda _e: cv.itemconfigure(txt, fill=col))
+        return txt
 
-    # ---------------- инфо-карточки ----------------
-    info = tk.Frame(root, bg=C["bg"])
-    info.pack(fill="x", padx=28, pady=(10, 0))
-
-    def info_card(parent, caption):
-        box = tk.Frame(parent, bg=C["panel"], highlightbackground=C["border"], highlightthickness=1)
-        box.pack(side="left", expand=True, fill="x", padx=(0, 8))
-        tk.Label(box, text=caption, bg=C["panel"], fg=C["dim"],
-                 font=("Segoe UI", 7)).pack(anchor="w", padx=12, pady=(8, 0))
-        val = tk.Label(box, text="—", bg=C["panel"], fg=C["text"],
-                       font=("Segoe UI Semibold", 11))
-        val.pack(anchor="w", padx=12, pady=(0, 9))
-        return val
-
-    info_proc = info_card(info, "П Р О Ц Е С С")
-    info_pid = info_card(info, "P I D")
-    info_java = info_card(info, "J A V A")
-    info_sub = info_card(info, "П О Д П И С К А")
-
-    # ---------------- LOAD ----------------
-    load_cv = tk.Canvas(root, width=704, height=54, bg=C["bg"], highlightthickness=0)
-    load_cv.pack(padx=28, pady=(14, 0))
-    load_bg = rrect(load_cv, 1, 1, 703, 53, 14, C["accent2"], C["accent"], 1)
-    load_txt = load_cv.create_text(352, 27, text="L O A D", fill="#F3EEFF",
-                                   font=("Segoe UI Semibold", 13))
-    load_cv.configure(cursor="hand2")
-
-    def btn_hover(_e):
-        load_cv.itemconfigure(load_bg, fill="#6E48F0")
-
-    def btn_leave(_e):
-        load_cv.itemconfigure(load_bg, fill=C["accent2"])
-
-    load_cv.bind("<Enter>", btn_hover)
-    load_cv.bind("<Leave>", btn_leave)
-
-    # ---------------- прогресс ----------------
-    prog_cv = tk.Canvas(root, width=704, height=14, bg=C["bg"], highlightthickness=0)
-    prog_cv.pack(padx=28, pady=(10, 0))
-    prog_bg = rrect(prog_cv, 1, 4, 703, 10, 3, C["panel2"])
-    prog_fill = rrect(prog_cv, 1, 4, 3, 10, 3, C["accent"])
-    prog_label = tk.Label(root, text="готов к работе", bg=C["bg"], fg=C["dim"],
-                          font=("Segoe UI", 8))
-    prog_label.pack(anchor="w", padx=28)
-
-    # ---------------- лог ----------------
-    log_frame = tk.Frame(root, bg=C["border"], highlightthickness=0)
-    log_frame.pack(fill="both", expand=True, padx=28, pady=(6, 16))
-    log_box = tk.Text(log_frame, bg="#0D0A16", fg="#BDB3D6", relief="flat", bd=0,
-                      font=("Consolas", 9), insertbackground="#BDB3D6", wrap="word")
-    log_box.pack(fill="both", expand=True, padx=1, pady=1)
+    # ---------- лог ----------
+    rrect(32, 496, 848, 812, 18, "#0E0B19", C["border"])
+    cv.create_text(52, 510, text="Л О Г", anchor="nw", fill=C["dim"], font=f(7))
+    log_box = tk.Text(root, bg="#0E0B19", fg="#B9AED4", relief="flat", bd=0, highlightthickness=0,
+                      font=("Consolas", 9), insertbackground="#B9AED4", wrap="word")
+    log_box.place(x=52, y=534, width=776, height=258)
     log_box.configure(state="disabled")
 
+    cv.create_text(32, 824, text=DEFAULT_SITE, anchor="nw", fill=C["dim"], font=f(8))
+    cv.create_text(848, 824, text="Python IDLE · F5", anchor="ne", fill=C["dim"], font=f(8))
+
+    # ---------- логика ----------
     def log(text):
         def put():
             log_box.configure(state="normal")
@@ -929,106 +990,108 @@ def run_gui():
             log_box.configure(state="disabled")
         root.after(0, put)
 
-    def set_status(name, hint, color):
-        state["status"] = name
-        status_cv.itemconfigure(status_name, text=name, fill=color)
-        status_cv.itemconfigure(status_hint, text=hint)
-        status_cv.itemconfigure(status_dot, fill=color)
+    def draw_bar(value):
+        value = max(0.0, min(1.0, float(value)))
+        x2 = BX1 + 6 + (BX2 - BX1 - 12) * value
+        if x2 - BX1 < 10:
+            x2 = BX1 + 10
+        r = 5
+        pts = [BX1 + r, BY1, x2 - r, BY1, x2, BY1, x2, BY1 + r, x2, BY2 - r, x2, BY2,
+               x2 - r, BY2, BX1 + r, BY2, BX1, BY2, BX1, BY2 - r, BX1, BY1 + r, BX1, BY1]
+        cv.coords(bar_fill, *pts)
 
     def set_progress(value, caption=None):
-        value = max(0.0, min(1.0, float(value)))
-        state["prog"] = value
-        x2 = 1 + max(2.0, 702.0 * value)
-        prog_cv.coords(prog_fill, 1 + 0, 4, 1 + 2, 4, 1 + 2, 4, 1 + 2, 10,
-                       x2, 10, x2, 10, x2, 10, x2, 4, x2, 4, x2, 4)
+        state["prog"] = max(0.0, min(1.0, float(value)))
+        draw_bar(state["prog"])
+        cv.itemconfigure(pct, text="%d%%" % int(state["prog"] * 100))
         if caption is not None:
-            prog_label.configure(text=caption)
+            cv.itemconfigure(st_hint, text=caption)
 
-    def animate(busy_stop=None):
+    def set_status(name, hint, color):
+        state["status"] = name
+        cv.itemconfigure(st_name, text=name, fill=color)
+        cv.itemconfigure(st_hint, text=hint, fill=C["muted"])
+        cv.itemconfigure(dot, fill=color)
+
+    def pulse_tick():
+        state["pulse"] = (state["pulse"] + 1) % 100
+        k = (state["pulse"] % 20) / 20.0
+        grow = 17 + 5 * (k if k < 0.5 else 1 - k) * 2
+        cv.coords(dot, 68 - grow / 2.0, 134 - grow / 2.0, 68 + grow / 2.0, 134 + grow / 2.0)
+        root.after(70, pulse_tick)
+
+    def animate_busy():
         if not state["busy"]:
             return
-        cap = 0.9 if busy_stop is None else busy_stop
-        if state["prog"] < cap:
-            set_progress(min(cap, state["prog"] + (cap - state["prog"]) * 0.18 + 0.004))
-        root.after(180, lambda: animate(busy_stop))
+        if state["prog"] < 0.9:
+            set_progress(min(0.9, state["prog"] + (0.9 - state["prog"]) * 0.12 + 0.005))
+        root.after(200, animate_busy)
 
-    def run_bg(fn, done=None):
+    def run_bg(fn):
         if state["busy"]:
             return
         state["busy"] = True
-        set_progress(0.02)
+        set_progress(0.03)
 
         def worker():
             try:
                 fn()
             except Exception as err:
                 log("Ошибка: %s" % err)
-                root.after(0, lambda e=err: set_status("ERROR", str(e)[:90], C["err"]))
+                root.after(0, lambda e=err: set_status("ERROR", str(e)[:96], C["err"]))
                 root.after(0, lambda: set_progress(0.0))
             finally:
                 state["busy"] = False
         threading.Thread(target=worker, daemon=True).start()
-        animate()
+        animate_busy()
 
-    # ---------------- вход ----------------
     def apply_login(payload, email):
-        state["token"] = payload["token"]
+        state["token"] = payload.get("token")
         state["user"] = payload.get("user") or {}
-        save_saved_token(payload["token"], email)
-        sub = is_subscribed(state["user"])
-        info_sub.config(text="активна" if sub else "нет")
-        info_sub.config(fg=C["ok"] if sub else C["warn"])
-        return sub
+        try:
+            save_saved_token(payload["token"], email)
+        except Exception:
+            pass
+        ok = is_subscribed(state["user"])
+        cv.itemconfigure(tile_val[3], text="активна" if ok else "нет", fill=C["ok"] if ok else C["warn"])
+        return ok
 
     def do_login():
-        site = site_entry.get().strip()
+        if not state["busy"]:
+            run_bg(login_task)
+
+    def login_task():
         email = email_entry.get().strip()
         password = pass_entry.get()
-
-        def task():
-            status, payload = login(site, email, password)
-            if status == 200 and payload.get("token"):
-                sub = apply_login(payload, email)
-                log("Вход выполнен: %s" % email)
-                root.after(0, lambda: (set_status("FOUND" if sub else "WAITING",
-                                                  "Подписка активна" if sub else "Нет активной подписки",
-                                                  C["ok"] if sub else C["warn"])))
-            elif payload.get("code") == "EMAIL_NOT_VERIFIED":
-                log("Почта не подтверждена — подтверди её на сайте.")
-            else:
-                log("Вход не удался: %s" % (payload.get("error") or status))
-        run_bg(task)
+        code, payload = login(site, email, password)
+        if code == 200 and payload.get("token"):
+            ok = apply_login(payload, email)
+            log("Вход выполнен: %s" % email)
+            root.after(0, lambda: set_status("FOUND" if ok else "WAITING",
+                                             "Подписка активна" if ok else "Нет активной подписки",
+                                             C["ok"] if ok else C["warn"]))
+        elif payload.get("code") == "EMAIL_NOT_VERIFIED":
+            log("Почта не подтверждена — подтверди её на сайте.")
+        else:
+            log("Вход не удался: %s" % (payload.get("error") or code))
 
     def do_browser_login():
-        site = site_entry.get().strip()
+        if not state["busy"]:
+            run_bg(browser_task)
 
-        def task():
-            log("Вход через браузер: выбери Google / GitHub / почту на сайте.")
-            status, payload = wait_browser_login(site, log)
-            if status == 200 and payload.get("token"):
-                sub = apply_login(payload, (payload.get("user") or {}).get("email") or "")
-                log("Вход выполнен.")
-                root.after(0, lambda: set_status("FOUND" if sub else "WAITING",
-                                                 "Подписка активна" if sub else "Нет активной подписки",
-                                                 C["ok"] if sub else C["warn"]))
-            else:
-                log(payload.get("error") or "Вход через браузер не удался.")
-        run_bg(task)
+    def browser_task():
+        log("Открыл браузер — выбери Google / GitHub / почту на сайте.")
+        code, payload = wait_browser_login(site, log)
+        if code == 200 and payload.get("token"):
+            user = payload.get("user") or {}
+            ok = apply_login(payload, user.get("email") or "")
+            log("Вход выполнен.")
+            root.after(0, lambda: set_status("FOUND" if ok else "WAITING",
+                                             "Подписка активна" if ok else "Нет активной подписки",
+                                             C["ok"] if ok else C["warn"]))
+        else:
+            log(payload.get("error") or "Вход через браузер не удался.")
 
-    def mk_button(parent, text, command, primary=False):
-        b = tk.Button(parent, text=text, command=command, bg=C["accent2"] if primary else C["panel"],
-                      fg="#F3EEFF" if primary else "#C9C0E0", activebackground="#6E48F0",
-                      activeforeground="#FFFFFF", relief="flat", bd=0, highlightthickness=0,
-                      font=("Segoe UI Semibold" if primary else "Segoe UI", 9),
-                      padx=12, pady=6, cursor="hand2")
-        return b
-
-    b_login = mk_button(acc, "ВОЙТИ", do_login, primary=True)
-    b_login.pack(side="left", padx=(8, 0))
-    b_browser = mk_button(acc, "БРАУЗЕР", do_browser_login)
-    b_browser.pack(side="left", padx=(6, 0))
-
-    # ---------------- поиск Minecraft ----------------
     def poll_process():
         if not state["busy"]:
             wins = _window_processes()
@@ -1037,21 +1100,20 @@ def run_gui():
                 exe = _process_exe(pid)
                 ver = _java_version_of(exe)
                 state["pid"] = pid
-                info_proc.config(text="Minecraft")
-                info_pid.config(text=str(pid))
-                info_java.config(text=ver or "—")
+                cv.itemconfigure(tile_val[0], text="Minecraft")
+                cv.itemconfigure(tile_val[1], text=str(pid))
+                cv.itemconfigure(tile_val[2], text=ver or "—")
                 if state["status"] in ("WAITING", "FOUND"):
                     set_status("FOUND", "Minecraft найден — нажми LOAD", C["ok"])
             else:
                 state["pid"] = None
-                info_proc.config(text="не найден")
-                info_pid.config(text="—")
-                info_java.config(text="—")
+                cv.itemconfigure(tile_val[0], text="не найден")
+                cv.itemconfigure(tile_val[1], text="—")
+                cv.itemconfigure(tile_val[2], text="—")
                 if state["status"] in ("WAITING", "FOUND"):
                     set_status("WAITING", "Запусти Minecraft и вернись сюда", C["muted"])
         root.after(1500, poll_process)
 
-    # ---------------- LOAD ----------------
     def do_load():
         if state["busy"]:
             log("Уже выполняется — подожди.")
@@ -1065,22 +1127,24 @@ def run_gui():
             set_status("WAITING", "Minecraft не найден — запусти игру", C["warn"])
             return
         pid = wins[0][0]
-        site = site_entry.get().strip()
         token = state["token"]
 
         def task():
-            root.after(0, lambda: set_status("CHECKING", "Проверка подписки и версий", C["accent"]))
-            status, payload = me(site, token)
+            root.after(0, lambda: set_status("CHECKING", "Проверка подписки", C["accent"]))
+            code, payload = me(site, token)
             user = (payload or {}).get("user") or payload or {}
-            if status != 200 or not is_subscribed(user):
+            if code != 200 or not is_subscribed(user):
+                ok = is_subscribed(user)
+                cv.itemconfigure(tile_val[3], text="активна" if ok else "нет",
+                                 fill=C["ok"] if ok else C["warn"])
                 raise RuntimeError("Подписка Vanta Skins не активна")
 
-            root.after(0, lambda: set_status("CONNECTING", "Загружаю мод и attach-агент", C["accent"]))
+            root.after(0, lambda: set_status("CONNECTING", "Загружаю мод и агент", C["accent"]))
             mod_jar = download_mod(site, token, log)
             agent_jar = ensure_attach_jar(site, log)
             java_exe = find_java() or "java"
 
-            root.after(0, lambda: set_status("LOADING", "Подключение к процессу %s" % pid, C["accent"]))
+            root.after(0, lambda: set_status("LOADING", "Подключаюсь к процессу %s" % pid, C["accent"]))
             try:
                 result = attach_to(pid, agent_jar, mod_jar, java_exe, log)
             except Exception as err:
@@ -1088,46 +1152,59 @@ def run_gui():
 
             if str(result.get("ok", "")).lower() == "true":
                 log("Java Agent: " + str(result.get("message") or "готово"))
-                root.after(0, lambda: set_status("SUCCESS", result.get("message") or "Vanta Skins загружен", C["ok"]))
-                root.after(0, lambda: set_progress(1.0, "готово"))
+                root.after(0, lambda: set_status("SUCCESS", "Vanta Skins активен в игре", C["ok"]))
+                root.after(0, lambda: set_progress(1.0))
                 return
 
             err_text = str(result.get("error") or "агент вернул ошибку")
             log("Attach: " + err_text)
             if "без Fabric" in err_text:
-                log("Vanilla на ходу не примет мод — перезапускаю игру через Fabric с Vanta Skins...")
+                log("Vanilla не принимает мод на ходу — перезапускаю игру через Fabric...")
                 inject(site, token, log)
                 root.after(0, lambda: set_status("SUCCESS", "Minecraft перезапущен с Vanta Skins", C["ok"]))
-                root.after(0, lambda: set_progress(1.0, "готово"))
+                root.after(0, lambda: set_progress(1.0))
                 return
             raise RuntimeError(err_text)
         run_bg(task)
 
-    load_cv.bind("<Button-1>", lambda _e: do_load())
+    button(456, 374, 116, 36, "В О Й Т И", do_login, primary=True)
+    button(580, 374, 126, 36, "Б Р А У З Е Р", do_browser_login)
 
-    # ---------------- старт ----------------
-    log("Vanta Skins Loader · %s" % DEFAULT_SITE)
+    # ---------- LOAD ----------
+    load_bg = rrect(32, 424, 848, 484, 18, "#5E36DE", "#7B4DFF", tags="loadbtn")
+    load_txt = cv.create_text(440, 458, text="L O A D", fill="#F6F1FF", font=f(15, "display"),
+                              tags="loadbtn")
+    cv.tag_bind("loadbtn", "<Button-1>", lambda _e: do_load())
+    cv.tag_bind("loadbtn", "<Enter>", lambda _e: (cv.itemconfigure(load_bg, fill="#6B43F2"),
+                                                  cv.itemconfigure(load_txt, text="L O A D  ▸")))
+    cv.tag_bind("loadbtn", "<Leave>", lambda _e: (cv.itemconfigure(load_bg, fill="#5E36DE"),
+                                                  cv.itemconfigure(load_txt, text="L O A D")))
+
+    # ---------- старт ----------
+    log("Vanta Skins Loader")
+    log("Аккаунт: подключаюсь к %s" % site)
     token, saved_email = saved_launcher_token()
     if token:
         state["token"] = token
         if saved_email:
             email_entry.insert(0, saved_email)
-        log("Использую вход из лаунчера" + (": " + saved_email if saved_email else ""))
+        log("Вход из лаунчера" + (": " + saved_email if saved_email else ""))
 
         def check_saved():
-            status, payload = me(site_entry.get().strip(), token)
-            if status == 200:
-                user = payload.get("user") or {}
+            code, payload = me(site, token)
+            if code == 200:
+                user = (payload or {}).get("user") or {}
                 state["user"] = user
-                sub = is_subscribed(user)
-                root.after(0, lambda: info_sub.config(text="активна" if sub else "нет",
-                                                      fg=C["ok"] if sub else C["warn"]))
+                ok = is_subscribed(user)
+                root.after(0, lambda: cv.itemconfigure(tile_val[3], text="активна" if ok else "нет",
+                                                       fill=C["ok"] if ok else C["warn"]))
             else:
                 state["token"] = None
-                log("Сохранённый вход не подошёл — войди по почте и паролю.")
+                log("Сохранённый вход не подошёл — войди заново.")
         threading.Thread(target=check_saved, daemon=True).start()
 
-    root.after(300, poll_process)
+    root.after(200, pulse_tick)
+    root.after(400, poll_process)
     root.mainloop()
 
 
