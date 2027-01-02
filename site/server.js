@@ -2531,6 +2531,7 @@ const server = http.createServer(async (req, res) => {
         'Content-Type': 'font/ttf',
         'Content-Length': data.length,
         'Cache-Control': 'public, max-age=86400',
+        'Access-Control-Allow-Origin': '*',
       });
       res.end(method === 'HEAD' ? undefined : data);
     } catch (err) {
