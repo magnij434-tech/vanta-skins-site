@@ -1578,6 +1578,16 @@ function readDownloadTicket(raw) {
   return { kind: data.k, email: data.e, exp };
 }
 
+// Файлы лежат в приватном GitHub-репозитории, поэтому сервер тянет их своим токеном.
+function downloadFetchHeaders(remoteUrl) {
+  const headers = { 'User-Agent': 'vanta-skins-site' };
+  const token = (process.env.VANTA_DATA_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+  if (token && /^https:\/\/(github\.com|api\.github\.com|objects\.githubusercontent\.com)\//i.test(remoteUrl)) {
+    headers.Authorization = 'Bearer ' + token;
+  }
+  return headers;
+}
+
 async function handleDownloadFile(req, res, url) {
   const id = url.searchParams.get('t') || '';
   const ticket = readDownloadTicket(id);
@@ -1602,7 +1612,7 @@ async function handleDownloadFile(req, res, url) {
   const remote = (process.env[info.env] || '').trim();
   if (remote) {
     try {
-      const upstream = await fetch(remote, { redirect: 'follow' });
+      const upstream = await fetch(remote, { redirect: 'follow', headers: downloadFetchHeaders(remote) });
       if (!upstream.ok || !upstream.body) throw new Error('HTTP ' + upstream.status);
       const headers = {
         'Content-Type': 'application/octet-stream',
