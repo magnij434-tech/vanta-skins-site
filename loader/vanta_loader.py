@@ -614,7 +614,15 @@ def close_running_minecraft(log=print):
                             user32.PostMessageW(hwnd, 0x0010, 0, 0)
                         except Exception:
                             pass
-        return bool(found)
+        killed = False
+        try:
+            import subprocess as _sp
+            for pid in _java_minecraft_pids():
+                killed = True
+                _sp.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=20)
+        except Exception:
+            pass
+        return bool(found) or killed
     except Exception:
         return False
 
@@ -1392,6 +1400,35 @@ def _process_cmdline(pid):
         return ""
 
 
+def _java_minecraft_pids():
+    """Процессы игры по командной строке Java — без опоры на заголовок окна."""
+    out = []
+    try:
+        import subprocess as _sp
+        for image in ("javaw.exe", "java.exe"):
+            try:
+                txt = _sp.run(["tasklist", "/FI", "IMAGENAME eq %s" % image, "/FO", "CSV", "/NH"],
+                              capture_output=True, text=True, timeout=20).stdout or ""
+            except Exception:
+                continue
+            for line in txt.splitlines():
+                cells = [c.strip().strip('"') for c in line.split('","')]
+                if len(cells) < 2 or cells[0].lower() != image:
+                    continue
+                try:
+                    pid = int(cells[1])
+                except Exception:
+                    continue
+                cmd = _process_cmdline(pid).lower()
+                if ("net.minecraft" in cmd or "minecraft.client.main" in cmd
+                        or ".minecraft" in cmd):
+                    if pid not in out:
+                        out.append(pid)
+    except Exception:
+        pass
+    return out
+
+
 def _looks_like_minecraft(title, pid):
     """Окно принадлежит Minecraft: по заголовку или по командной строке Java-процесса."""
     low = (title or "").lower()
@@ -1440,9 +1477,17 @@ def _window_processes():
 
         cb = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
         user32.EnumWindows(cb(_enum), 0)
-        return found
     except Exception:
-        return []
+        found = []
+    seen = set(x[0] for x in found)
+    try:
+        for pid in _java_minecraft_pids():
+            if pid not in seen:
+                seen.add(pid)
+                found.append((pid, "Minecraft"))
+    except Exception:
+        pass
+    return found
 
 
 def _process_exe(pid):
