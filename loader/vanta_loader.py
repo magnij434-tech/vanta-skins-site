@@ -601,7 +601,8 @@ def run_gui():
                     "Подписка Vanta Skins активна" if sub else "Нет активной подписки — оформи на сайте",
                     "#5ce08c" if sub else "#ffb454"))
             elif payload.get("code") == "EMAIL_NOT_VERIFIED":
-                log("Почта не подтверждена — войди ещё раз, сервер подтвердит её сам.")
+                log("Почта не подтверждена — введи код из письма на сайте, затем войди снова.")
+                root.after(0, lambda: set_status("Почта не подтверждена — подтверди её на сайте", "#ffb454"))
             else:
                 log("Вход не удался: %s" % (payload.get("error") or status))
         run_bg(task)

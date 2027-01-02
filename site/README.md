@@ -16,8 +16,8 @@ powershell -ExecutionPolicy Bypass -File C:\Users\ZXC\Vanta\site\start-site.ps1
 
 ## Что умеет
 
-- `POST /api/register` — регистрация по email и паролю (пароль хранится как scrypt-хэш), сразу отправляет код на почту.
-- `POST /api/verify-email` — подтверждение почты кодом из письма (код живёт 20 минут, 5 попыток, повторно — раз в 45 секунд).
+- `POST /api/register` — регистрация по email и паролю (пароль хранится как scrypt-хэш), аккаунт создаётся **неподтверждённым** и сразу получает письмо с кодом (модуль `email-code.cjs`).
+- `POST /api/verify-email` — подтверждение почты кодом из письма (код живёт 15 минут, 5 попыток, одноразовый, повторно — раз в 60 секунд).
 - `POST /api/resend-code` — отправить код ещё раз.
 - `POST /api/login` — вход, возвращает подписанный токен (30 дней). Неподтверждённый аккаунт получает `EMAIL_NOT_VERIFIED`.
 - `GET /api/me` — профиль по `Authorization: Bearer <token>`: email, подтверждение, `pendingEmail`, даты входа, подписка.
@@ -85,6 +85,16 @@ $env:VANTA_SMTP_PASS   = "пароль приложения"
 $env:VANTA_SMTP_FROM   = "Vanta Skins <no-reply@example.com>"
 $env:VANTA_EMAIL_DEV   = "0"
 ```
+
+Или через Resend (HTTPS, работает на Render free):
+
+```powershell
+$env:RESEND_API_KEY     = "re_..."                    # ключ Resend
+$env:EMAIL_FROM         = "Vanta Skins <no-reply@ваш-домен>"  # адрес с подтверждённого домена
+$env:EMAIL_CODE_SECRET  = "..."                        # секрет HMAC для кодов (node -p "require('crypto').randomBytes(32).toString('hex')")
+```
+
+Коды подтверждения живут в `data\email-codes.json` рядом с аккаунтами (только HMAC, без самих кодов); PostgreSQL не нужен.
 
 `VANTA_EMAIL_DEV=1` принудительно включает локальный режим даже при настроенном SMTP.
 

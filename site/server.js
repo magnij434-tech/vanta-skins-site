@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { Readable } = require('stream');
 const { sendVerificationEmail, sendNoticeEmail, mailApiConfig } = require('./mailer');
+const emailCodes = require('./email-code.cjs');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -36,8 +37,8 @@ const ADMIN_TTL_MS = 12 * 60 * 60 * 1000;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_BODY = 32 * 1024;
-const CODE_TTL_MS = 20 * 60 * 1000;
-const CODE_RESEND_MS = 45 * 1000;
+const CODE_TTL_MS = 15 * 60 * 1000;
+const CODE_RESEND_MS = 60 * 1000;
 const CODE_MAX_ATTEMPTS = 5;
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -571,14 +572,6 @@ function sameHashHex(a, b) {
   const bb = Buffer.from(b, 'hex');
   return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
-function beginVerification(user) {
-  const code = generateCode();
-  user.verifyCodeHash = hashCode(user.email, code);
-  user.verifyCodeExpiresAt = Date.now() + CODE_TTL_MS;
-  user.verifyCodeSentAt = Date.now();
-  user.verifyAttempts = 0;
-  return code;
-}
 function publicUrlOf(req) {
   const configured = (process.env.VANTA_SITE_PUBLIC_URL || '').trim();
   if (configured) return configured.replace(/\/+$/, '');
@@ -589,14 +582,25 @@ function publicUrlOf(req) {
   // Локальный запуск без прокси: письма и скрипт всё равно ссылаются на боевой адрес сайта.
   return (process.env.VANTA_SITE_URL || DEFAULT_SITE_URL).replace(/\/+$/, '');
 }
-async function sendCode(req, user, code) {
+
+// Хранилище кодов подтверждения почты (модуль email-code.cjs): 6 цифр, 15 минут,
+// 5 попыток, код одноразовый. Аккаунты на сайте в JSON, поэтому и коды — в
+// data/email-codes.json; Postgres не нужен.
+const EMAIL_CODE_STORE = { dataDir: DATA_DIR };
+try {
+  emailCodes.initEmailCodes(EMAIL_CODE_STORE).catch((err) => {
+    console.error('[vanta-site] email-codes init error:', err.message);
+  });
+} catch (err) {
+  console.error('[vanta-site] email-codes init error:', err.message);
+}
+// Отправить код регистрации. Возвращает {delivered, devMode, devCode?, via, error}.
+async function sendRegistrationCode(user) {
   try {
-    return await sendVerificationEmail({
-      to: user.email, code, publicUrl: publicUrlOf(req), dataDir: DATA_DIR,
-    });
+    return await emailCodes.sendEmailCode(EMAIL_CODE_STORE, user.id, user.email);
   } catch (err) {
-    console.error('[vanta-site] mail error:', err.message);
-    return { delivered: false, devMode: false, error: 'Не удалось отправить письмо: ' + err.message };
+    console.error('[vanta-site] email-code error:', err.message);
+    return { delivered: false, devMode: false, via: { email: false }, error: err.message, resendAfter: err.retryAfter || 0 };
   }
 }
 function verificationPayload(user, code, mail, extra) {
@@ -757,19 +761,16 @@ async function handleRegister(req, res) {
         error: 'Аккаунт с такой почтой уже создан и ждёт подтверждения. Войди с прежним паролем или запроси новый код.',
       });
     }
-    if (existing.verifyCodeSentAt && Date.now() - existing.verifyCodeSentAt < CODE_RESEND_MS) {
-      const wait = Math.ceil((CODE_RESEND_MS - (Date.now() - existing.verifyCodeSentAt)) / 1000);
-      return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: wait, error: 'Код уже отправлен. Повторить можно через ' + wait + ' сек.' });
+    // Почта ещё не подтверждена — отправляем новый код. Автоматического входа
+    // без кода больше нет: аккаунт подтверждается только кодом из письма.
+    const resent = await sendRegistrationCode(existing);
+    if (!resent.delivered && !resent.devMode && resent.resendAfter) {
+      return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: resent.resendAfter, error: resent.error });
     }
     linkLauncher(existing, body);
-    existing.emailVerified = true;
-    existing.emailVerifiedAt = nowIso();
-    existing.verifyCodeHash = null;
-    existing.verifyCodeExpiresAt = null;
     writeAccounts(accounts);
-    const signedExisting = signToken(existing);
-    audit(req, 'register-auto-verified', { email: maskEmail(existing.email) });
-    return sendJson(res, 200, { ok: true, token: signedExisting.token, expiresAt: signedExisting.expiresAt, user: publicUser(existing) });
+    audit(req, 'register-code-resend', { email: maskEmail(existing.email) });
+    return sendJson(res, 200, verificationPayload(existing, resent.devMode ? resent.devCode : undefined, resent));
   }
 
   const salt = crypto.randomBytes(16).toString('hex');
@@ -779,8 +780,8 @@ async function handleRegister(req, res) {
     salt,
     passHash: hashPassword(password, salt),
     plan: 'free',
-    emailVerified: true,
-    emailVerifiedAt: nowIso(),
+    emailVerified: false,
+    emailVerifiedAt: null,
     createdAt: nowIso(),
     lastLoginAt: null,
     launcherLinkedAt: null,
@@ -791,8 +792,11 @@ async function handleRegister(req, res) {
   linkLauncher(user, body);
   accounts.push(user);
   writeAccounts(accounts);
-  console.log('[vanta-site] register (no email code):', maskEmail(user.email), body.client === 'launcher' ? '(launcher)' : '');
-  audit(req, 'register', { email: maskEmail(user.email), client: body.client === 'launcher' ? 'launcher' : 'web' });
+  // Новый аккаунт создаётся неподтверждённым: вход только после кода из письма
+  // (модуль email-code.cjs — Resend, 5 попыток, 15 минут, код одноразовый).
+  const sent = await sendRegistrationCode(user);
+  console.log('[vanta-site] register (code sent):', maskEmail(user.email), body.client === 'launcher' ? '(launcher)' : '');
+  audit(req, 'register', { email: maskEmail(user.email), client: body.client === 'launcher' ? 'launcher' : 'web', codeSent: !!sent.delivered });
   if (ADMIN_NOTIFY_TO) {
     Promise.resolve(sendNoticeEmail({
       to: ADMIN_NOTIFY_TO,
@@ -810,8 +814,7 @@ async function handleRegister(req, res) {
       dataDir: DATA_DIR,
     })).catch(() => {});
   }
-  const signedNew = signToken(user);
-  sendJson(res, 200, { ok: true, token: signedNew.token, expiresAt: signedNew.expiresAt, user: publicUser(user) });
+  sendJson(res, 200, verificationPayload(user, sent.devMode ? sent.devCode : undefined, sent));
 }
 
 async function handleVerifyEmail(req, res) {
@@ -828,31 +831,23 @@ async function handleVerifyEmail(req, res) {
   if (user.emailVerified) {
     return sendJson(res, 409, { ok: false, code: 'ALREADY_VERIFIED', error: 'Почта уже подтверждена — войди в аккаунт.' });
   }
-  if (!user.verifyCodeHash || !user.verifyCodeExpiresAt) {
-    return sendJson(res, 400, { ok: false, code: 'CODE_EXPIRED', error: 'Код не запрашивался — нажми «Отправить код ещё раз».' });
+
+  // Код проверяет модуль email-code.cjs: 5 попыток, 15 минут, только один раз.
+  let verified = false;
+  try {
+    verified = await emailCodes.verifyEmailCode(EMAIL_CODE_STORE, user.id, user.email, code, async () => {
+      user.emailVerified = true;
+      user.emailVerifiedAt = nowIso();
+    });
+  } catch (err) {
+    console.error('[vanta-site] email-code verify error:', err.message);
+    return sendJson(res, 500, { ok: false, error: 'Не удалось проверить код. Попробуй ещё раз.' });
   }
-  if (Date.now() > user.verifyCodeExpiresAt) {
-    return sendJson(res, 400, { ok: false, code: 'CODE_EXPIRED', error: 'Код истёк — запроси новый.' });
-  }
-  if (user.verifyAttempts >= CODE_MAX_ATTEMPTS) {
-    return sendJson(res, 429, { ok: false, code: 'TOO_MANY_ATTEMPTS', error: 'Слишком много попыток — запроси новый код.' });
-  }
-  if (!sameHashHex(user.verifyCodeHash, hashCode(user.email, code))) {
-    user.verifyAttempts += 1;
-    writeAccounts(accounts);
-    const left = Math.max(0, CODE_MAX_ATTEMPTS - user.verifyAttempts);
-    const msg = left > 0
-      ? 'Неверный код. Осталось попыток: ' + left + '.'
-      : 'Неверный код. Попытки закончились — запроси новый код.';
-    return sendJson(res, 400, { ok: false, code: left > 0 ? 'INVALID_CODE' : 'TOO_MANY_ATTEMPTS', attemptsLeft: left, error: msg });
+  if (!verified) {
+    audit(req, 'verify-email-failed', { email: maskEmail(user.email) });
+    return sendJson(res, 400, { ok: false, code: 'INVALID_CODE', error: 'Код неверный или истёк. Запроси новый код.' });
   }
 
-  user.emailVerified = true;
-  user.emailVerifiedAt = nowIso();
-  user.verifyCodeHash = null;
-  user.verifyCodeExpiresAt = null;
-  user.verifyCodeSentAt = null;
-  user.verifyAttempts = 0;
   recordLogin(req, user, body);
   linkLauncher(user, body);
   writeAccounts(accounts);
@@ -874,16 +869,13 @@ async function handleResendCode(req, res) {
   if (user.emailVerified) {
     return sendJson(res, 409, { ok: false, code: 'ALREADY_VERIFIED', error: 'Почта уже подтверждена — войди в аккаунт.' });
   }
-  if (user.verifyCodeSentAt && Date.now() - user.verifyCodeSentAt < CODE_RESEND_MS) {
-    const wait = Math.ceil((CODE_RESEND_MS - (Date.now() - user.verifyCodeSentAt)) / 1000);
-    return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: wait, error: 'Новый код можно запросить через ' + wait + ' сек.' });
+  const mail = await sendRegistrationCode(user);
+  if (!mail.delivered && !mail.devMode && mail.resendAfter) {
+    return sendJson(res, 429, { ok: false, code: 'RESEND_COOLDOWN', retryAfter: mail.resendAfter, error: mail.error });
   }
-  const code = beginVerification(user);
-  writeAccounts(accounts);
-  const mail = await sendCode(req, user, code);
   console.log('[vanta-site] verification code resent:', maskEmail(user.email));
   audit(req, 'code-resend', { email: maskEmail(user.email) });
-  sendJson(res, 200, verificationPayload(user, code, mail));
+  sendJson(res, 200, verificationPayload(user, mail.devMode ? mail.devCode : undefined, mail));
 }
 
 async function handleLogin(req, res) {
@@ -915,10 +907,13 @@ async function handleLogin(req, res) {
     });
   }
   if (!user.emailVerified) {
-    user.emailVerified = true;
-    user.emailVerifiedAt = nowIso();
-    user.verifyCodeHash = null;
-    user.verifyCodeExpiresAt = null;
+    audit(req, 'login-unverified', { email: maskEmail(email) });
+    return sendJson(res, 403, {
+      ok: false,
+      code: 'EMAIL_NOT_VERIFIED',
+      email: user.email,
+      error: 'Почта ещё не подтверждена — введи код из письма. Если письма нет, нажми «Отправить код ещё раз».',
+    });
   }
   recordLogin(req, user, body);
   const loginEntry = user.logins[0];

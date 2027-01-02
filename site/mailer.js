@@ -180,10 +180,11 @@ async function sendSmtp(cfg, to, subject, text) {
 // HTTPS-канал отправки почты: работает даже там, где SMTP-порты закрыты (Render free).
 // VANTA_MAIL_PROVIDER = resend | brevo, VANTA_MAIL_API_KEY = ключ, VANTA_MAIL_FROM = адрес отправителя.
 function mailApiConfig() {
-  const rawKey = (process.env.VANTA_MAIL_API_KEY || '').trim();
+  const rawKey = (process.env.VANTA_MAIL_API_KEY || process.env.RESEND_API_KEY || '').trim();
   const keys = rawKey.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
-  const provider = (process.env.VANTA_MAIL_PROVIDER || 'brevo').trim().toLowerCase();
-  const from = (process.env.VANTA_MAIL_FROM || process.env.VANTA_ADMIN_NOTIFY_EMAIL || 'magnij434@gmail.com').trim();
+  const providerDefault = (process.env.RESEND_API_KEY && !process.env.VANTA_MAIL_API_KEY) ? 'resend' : 'brevo';
+  const provider = (process.env.VANTA_MAIL_PROVIDER || providerDefault).trim().toLowerCase();
+  const from = (process.env.VANTA_MAIL_FROM || process.env.EMAIL_FROM || process.env.VANTA_ADMIN_NOTIFY_EMAIL || 'magnij434@gmail.com').trim();
   const fromEmail = extractAddress(from);
   return { key: keys[0] || '', keys, provider, from, fromEmail };
 }
@@ -244,7 +245,7 @@ async function sendVerificationEmail(options) {
     'Или открой ссылку:',
     link,
     '',
-    'Код действует 20 минут. Если это был не ты, просто проигнорируй это письмо.',
+    'Код действует 15 минут. Если это был не ты, просто проигнорируй это письмо.',
     '',
     '— Vanta Skins',
   ].join('\r\n');
