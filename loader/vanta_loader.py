@@ -134,7 +134,7 @@ def download_mod(site, token, log):
                     if now - last > 0.5:
                         last = now
                         pct = ("%d%%" % (done * 100 // total)) if total else ("%d КБ" % (done // 1024))
-                        log("Скачивание мода: %s" % pct)
+                        log("Инжект происходит… %s" % pct)
     except urllib.error.HTTPError as err:
         try:
             payload = json.loads(err.read().decode("utf-8", "replace"))
@@ -304,6 +304,17 @@ def find_java():
     raise RuntimeError("Не найдена Java. Установи Java 21 или задай JAVA_HOME.")
 
 
+def _maven_rel(lib_name):
+    """group:artifact:version[:classifier] -> путь в хранилище libraries (Maven-раскладка)."""
+    parts = str(lib_name or "").split(":")
+    if len(parts) < 3 or not parts[0] or not parts[1] or not parts[2]:
+        return None
+    group, art, ver = parts[0], parts[1], parts[2]
+    classifier = parts[3] if len(parts) > 3 and parts[3] else ""
+    fname = "%s-%s%s.jar" % (art, ver, ("-" + classifier) if classifier else "")
+    return "/".join(group.split(".") + [art, ver, fname])
+
+
 def _libraries(bundle, bundles):
     """Собирает classpath из указанных версий (ванилла + fabric)."""
     classpath = []
@@ -314,6 +325,9 @@ def _libraries(bundle, bundles):
                 continue
             artifact = (lib.get("downloads") or {}).get("artifact")
             rel = artifact.get("path") if isinstance(artifact, dict) else None
+            if not rel:
+                # Fabric-версии (загрузчик, mixin, asm) не всегда содержат downloads.artifact.
+                rel = _maven_rel(lib.get("name"))
             if not rel:
                 continue
             path = LIBRARIES_DIR / rel
@@ -363,6 +377,11 @@ def launch_minecraft(player_name=None, memory_mb=None, mc=DEFAULT_MC, log=print,
                 log_config = str(cand)
 
     classpath = _libraries(version, bundles)
+    # Сам клиент игры (ванильный jar) в json не перечислен — его добавляем в конец classpath.
+    vanilla_id = version.get("inheritsFrom") or version_id
+    client_jar = VERSIONS_DIR / vanilla_id / (vanilla_id + ".jar")
+    if client_jar.is_file() and str(client_jar) not in classpath:
+        classpath.append(str(client_jar))
     values = {
         "auth_player_name": player_name,
         "version_name": version_id,
@@ -566,6 +585,7 @@ def run_gui():
             except Exception as err:
                 log("Ошибка: %s" % err)
                 root.after(0, lambda: set_status(str(err), "#ff6b6b"))
+                root.after(0, lambda: messagebox.showerror("Инжект", str(err)))
             finally:
                 state["busy"] = False
         threading.Thread(target=worker, daemon=True).start()
@@ -636,13 +656,22 @@ def run_gui():
         run_bg(task)
 
     def do_inject():
+        if state["busy"]:
+            log("Уже идёт — подожди.")
+            return
         if not state["token"]:
-            log("Сначала войди в аккаунт.")
+            msg = "Сначала войди в аккаунт: введи почту и пароль и нажми «Войти»."
+            log(msg)
+            set_status(msg, "#ffb454")
+            messagebox.showwarning("Инжект", msg)
             return
         site = site_entry.get().strip()
+        set_status("Инжект происходит…", accent)
         def task():
-            root.after(0, lambda: set_status("Инжект...", accent))
-            inject(site, state["token"], log)
+            def step(text):
+                log(text)
+                root.after(0, lambda t=text: set_status(t, accent))
+            inject(site, state["token"], step)
             root.after(0, lambda: set_status("Мод внедрён — Minecraft запущен", "#5ce08c"))
         run_bg(task)
 

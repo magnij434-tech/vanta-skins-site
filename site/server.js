@@ -1641,34 +1641,63 @@ function handleSkinsJar(req, res) {
 }
 
 // ---------- одноразовые ссылки на скачивание лаунчера/мода ----------
-const downloadTickets = new Map();
 const DOWNLOAD_TICKET_TTL_MS = 10 * 60 * 1000;
+// Уже использованные ссылки держим в памяти: повторно по той же ссылке файл не отдаётся.
+const usedDownloadTickets = new Map();
 const DOWNLOAD_FILES = {
   setup: { name: 'VantaSetup.exe', env: 'VANTA_SETUP_URL', file: SETUP_PATH },
   launcher: { name: 'VantaLauncher.exe', env: 'VANTA_LAUNCHER_URL', file: LAUNCHER_PATH },
   jar: { name: SKINS_JAR_NAME, env: 'VANTA_SKINS_URL', file: SKINS_JAR_PATH },
 };
 
+function downloadTicketSig(payload) {
+  return crypto.createHmac('sha256', secret).update('dl:' + payload).digest('base64url');
+}
+
 // Ссылка привязана к аккаунту и одноразовая: скопировать её и раздать нельзя.
+// Токен подписан секретом сервера, поэтому не зависит от памяти процесса:
+// переживает перезапуск и работает на любом инстансе.
 function makeDownloadLink(req, kind, email) {
-  const now = Date.now();
-  for (const [k, v] of downloadTickets) if (v.exp < now) downloadTickets.delete(k);
-  const id = crypto.randomBytes(18).toString('base64url');
-  downloadTickets.set(id, { kind, email, exp: now + DOWNLOAD_TICKET_TTL_MS });
+  const body = Buffer.from(JSON.stringify({
+    k: kind, e: email, x: Date.now() + DOWNLOAD_TICKET_TTL_MS,
+  }), 'utf8').toString('base64url');
+  const id = body + '.' + downloadTicketSig(body);
   return publicUrlOf(req) + '/api/download/file?t=' + encodeURIComponent(id);
+}
+
+function readDownloadTicket(raw) {
+  const id = String(raw || '');
+  const at = id.lastIndexOf('.');
+  if (at <= 0) return null;
+  const body = id.slice(0, at);
+  const sig = id.slice(at + 1);
+  const expected = downloadTicketSig(body);
+  if (sig.length !== expected.length) return null;
+  let same = false;
+  try {
+    same = crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+  } catch (err) { same = false; }
+  if (!same) return null;
+  let data = null;
+  try { data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch (err) { data = null; }
+  if (!data || typeof data.k !== 'string' || typeof data.e !== 'string') return null;
+  const exp = Number(data.x) || 0;
+  const now = Date.now();
+  for (const [key, when] of usedDownloadTickets) if (when < now) usedDownloadTickets.delete(key);
+  if (usedDownloadTickets.has(id)) return null;           // ссылка одноразовая
+  usedDownloadTickets.set(id, exp);
+  return { kind: data.k, email: data.e, exp };
 }
 
 async function handleDownloadFile(req, res, url) {
   const id = url.searchParams.get('t') || '';
-  const ticket = downloadTickets.get(id);
+  const ticket = readDownloadTicket(id);
   if (!ticket || ticket.exp < Date.now()) {
     return sendJson(res, 410, {
       ok: false, code: 'LINK_EXPIRED',
       error: 'Ссылка на скачивание устарела. Нажми «Скачать» ещё раз.',
     });
   }
-  // Одноразовая: повторно по этой же ссылке файл не отдаётся.
-  downloadTickets.delete(id);
   const info = DOWNLOAD_FILES[ticket.kind];
   if (!info) return sendJson(res, 404, { ok: false, error: 'Неизвестный файл.' });
   const user = readAccounts().find((u) => u.email === ticket.email);
